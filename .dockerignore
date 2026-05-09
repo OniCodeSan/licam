@@ -11,5 +11,8 @@ build
 .env.local
 *.log
 .DS_Store
+# macOS extended-attribute companion files; lstat fails on these inside docker.
+._*
+**/._*
 **/coverage
 docs

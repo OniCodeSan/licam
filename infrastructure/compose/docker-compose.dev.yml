@@ -4,7 +4,7 @@
 # - Named volumes shadow node_modules to keep the container's install isolated
 #   from the host (matters on macOS/WSL2 where the host fs may differ).
 
-name: aurora
+name: licam
 
 services:
   api:

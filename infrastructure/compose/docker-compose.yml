@@ -2,7 +2,7 @@
 # Production-shaped service topology. Dev overrides live in docker-compose.dev.yml.
 # Run via the Makefile from the monorepo root so paths resolve correctly.
 
-name: aurora
+name: licam
 
 x-app-env: &app-env
   NODE_ENV: ${NODE_ENV:-development}
@@ -22,7 +22,7 @@ x-app-env: &app-env
 services:
   postgres:
     image: postgres:16-alpine
-    container_name: aurora-postgres
+    container_name: licam-postgres
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
@@ -39,11 +39,11 @@ services:
       timeout: 3s
       retries: 20
       start_period: 10s
-    networks: [aurora]
+    networks: [licam]
 
   redis:
     image: redis:7-alpine
-    container_name: aurora-redis
+    container_name: licam-redis
     restart: unless-stopped
     command: ["redis-server", "/usr/local/etc/redis/redis.conf"]
     volumes:
@@ -57,11 +57,11 @@ services:
       timeout: 3s
       retries: 20
       start_period: 5s
-    networks: [aurora]
+    networks: [licam]
 
   minio:
     image: minio/minio:latest
-    container_name: aurora-minio
+    container_name: licam-minio
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: ${S3_ACCESS_KEY}
@@ -76,12 +76,12 @@ services:
       interval: 10s
       timeout: 5s
       retries: 12
-    networks: [aurora]
+    networks: [licam]
 
   minio-init:
     # One-shot job: ensures the recordings bucket exists.
     image: minio/mc:latest
-    container_name: aurora-minio-init
+    container_name: licam-minio-init
     depends_on:
       minio:
         condition: service_healthy
@@ -96,11 +96,11 @@ services:
       S3_SECRET_KEY: ${S3_SECRET_KEY}
       S3_BUCKET: ${S3_BUCKET}
     restart: "no"
-    networks: [aurora]
+    networks: [licam]
 
   livekit:
     image: livekit/livekit-server:latest
-    container_name: aurora-livekit
+    container_name: licam-livekit
     command: ["--config", "/etc/livekit.yaml"]
     volumes:
       - ./../livekit/livekit.yaml:/etc/livekit.yaml:ro
@@ -116,7 +116,7 @@ services:
       interval: 10s
       timeout: 5s
       retries: 12
-    networks: [aurora]
+    networks: [licam]
 
   api:
     image: aurora/api:dev
@@ -124,7 +124,7 @@ services:
       context: ../..
       dockerfile: infrastructure/docker/api.Dockerfile
       target: prod
-    container_name: aurora-api
+    container_name: licam-api
     restart: unless-stopped
     environment:
       <<: *app-env
@@ -146,7 +146,7 @@ services:
       timeout: 3s
       retries: 12
       start_period: 20s
-    networks: [aurora]
+    networks: [licam]
 
   worker:
     image: aurora/worker:dev
@@ -154,7 +154,7 @@ services:
       context: ../..
       dockerfile: infrastructure/docker/worker.Dockerfile
       target: prod
-    container_name: aurora-worker
+    container_name: licam-worker
     restart: unless-stopped
     environment:
       <<: *app-env
@@ -172,7 +172,7 @@ services:
       timeout: 5s
       retries: 3
       start_period: 15s
-    networks: [aurora]
+    networks: [licam]
 
   dashboard:
     image: aurora/dashboard:dev
@@ -180,10 +180,10 @@ services:
       context: ../..
       dockerfile: infrastructure/docker/dashboard.Dockerfile
       target: prod
-    container_name: aurora-dashboard
+    container_name: licam-dashboard
     ports:
       - "5173:80"
-    networks: [aurora]
+    networks: [licam]
 
   viewer:
     image: aurora/viewer:dev
@@ -191,10 +191,10 @@ services:
       context: ../..
       dockerfile: infrastructure/docker/viewer.Dockerfile
       target: prod
-    container_name: aurora-viewer
+    container_name: licam-viewer
     ports:
       - "5174:80"
-    networks: [aurora]
+    networks: [licam]
 
   embed:
     image: aurora/embed:dev
@@ -202,10 +202,10 @@ services:
       context: ../..
       dockerfile: infrastructure/docker/embed.Dockerfile
       target: prod
-    container_name: aurora-embed
+    container_name: licam-embed
     ports:
       - "5175:80"
-    networks: [aurora]
+    networks: [licam]
 
   # Reference apps — static HTML at http://localhost:5180/
   examples:
@@ -213,10 +213,10 @@ services:
     build:
       context: ../..
       dockerfile: infrastructure/docker/examples.Dockerfile
-    container_name: aurora-examples
+    container_name: licam-examples
     ports:
       - "5180:80"
-    networks: [aurora]
+    networks: [licam]
 
   # Local webhook inspector — http://localhost:4040
   # Captures any POST and renders an SSE-driven UI. From inside this docker
@@ -228,13 +228,13 @@ services:
       context: ../..
       dockerfile: infrastructure/docker/devbox.Dockerfile
       target: prod
-    container_name: aurora-inspector
+    container_name: licam-inspector
     ports:
       - "4040:4040"
     environment:
       INSPECTOR_PORT: "4040"
       AURORA_WEBHOOK_SECRET: ${AURORA_WEBHOOK_SECRET:-}
-    networks: [aurora]
+    networks: [licam]
 
   # Activity simulator — on-demand only.
   #   make demo-activity
@@ -258,14 +258,14 @@ services:
       AURORA_API_BASE: http://api:3000
     entrypoint: ["pnpm", "--filter", "@aurora/devbox", "activity"]
     command: []
-    networks: [aurora]
+    networks: [licam]
     depends_on:
       api:
         condition: service_healthy
 
   nginx:
     image: nginx:alpine
-    container_name: aurora-nginx
+    container_name: licam-nginx
     ports:
       - "80:80"
     volumes:
@@ -275,10 +275,10 @@ services:
       - dashboard
       - viewer
       - embed
-    networks: [aurora]
+    networks: [licam]
 
 networks:
-  aurora:
+  licam:
     driver: bridge
 
 volumes:
