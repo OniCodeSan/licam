@@ -8,7 +8,10 @@ WORKDIR /app
 
 # ---------- deps ----------
 FROM base AS deps
-COPY package.json pnpm-workspace.yaml turbo.json ./
+# Copy the root manifests + the base tsconfig (apps/site/tsconfig.json
+# extends ../../tsconfig.base.json — without it tsc errors with TS5083
+# and Bundler resolution falls back to commonjs which then triggers TS5095).
+COPY package.json pnpm-workspace.yaml turbo.json tsconfig.base.json ./
 COPY pnpm-lock.yaml* ./
 COPY apps/site/package.json apps/site/
 COPY packages packages

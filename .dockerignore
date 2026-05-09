@@ -15,4 +15,7 @@ build
 ._*
 **/._*
 **/coverage
-docs
+# `docs/` was excluded historically because no image needed it. The
+# marketing site does (the docs viewer fetches markdown from /docs-raw).
+# It stays in the build context now; images that don't need it pay only
+# the COPY-time scan cost.
