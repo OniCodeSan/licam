@@ -1,0 +1,89 @@
+<!--
+  Aurora Realtime — iframe embed example.
+
+  Demonstrates the postMessage protocol: the parent page mints (or in this
+  toy example reads from URL params) a token, then `aurora:configure`s the
+  iframe with it. The iframe is the hosted embed app that ships at
+  http://embed.aurora.local in the local stack.
+-->
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Aurora — iframe embed example</title>
+    <style>
+      body {
+        font:
+          14px ui-monospace,
+          Menlo,
+          monospace;
+        background: #0a0a0f;
+        color: #e6e6f0;
+        margin: 0;
+        padding: 24px;
+      }
+      .embed {
+        width: 100%;
+        aspect-ratio: 16 / 9;
+        max-width: 720px;
+        margin: 16px 0;
+        border: 1px solid #2a2a3a;
+      }
+      pre {
+        background: #13131a;
+        padding: 8px;
+        max-height: 240px;
+        overflow: auto;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Aurora — iframe embed</h1>
+    <p>The iframe below is the hosted embed app. We talk to it via postMessage.</p>
+    <iframe id="aurora" class="embed" allow="autoplay; clipboard-read"></iframe>
+
+    <h3>Parent log</h3>
+    <pre id="log"></pre>
+
+    <script>
+      const params = new URLSearchParams(window.location.search);
+      const apiBase = params.get('apiBase') ?? 'http://localhost:3000';
+      const embedOrigin = params.get('embedOrigin') ?? 'http://localhost:5175';
+      const roomId = params.get('roomId');
+      const embedToken = params.get('embedToken');
+      const expiresAtMs = Number(params.get('expiresAtMs')) || Date.now() + 5 * 60 * 1000;
+
+      const log = (line) => {
+        const el = document.getElementById('log');
+        el.textContent =
+          new Date().toISOString().slice(11, 19) + ' ' + line + '\n' + el.textContent;
+      };
+
+      const iframe = document.getElementById('aurora');
+      iframe.src = embedOrigin + '/';
+
+      iframe.addEventListener('load', () => {
+        if (!roomId || !embedToken) {
+          log('missing roomId / embedToken in this page URL');
+          return;
+        }
+        iframe.contentWindow.postMessage(
+          {
+            v: 1,
+            type: 'aurora:configure',
+            payload: { apiBase, roomId, embedToken, expiresAtMs },
+          },
+          embedOrigin,
+        );
+      });
+
+      window.addEventListener('message', (event) => {
+        if (event.origin !== embedOrigin) return;
+        const m = event.data;
+        if (!m || typeof m.type !== 'string' || !m.type.startsWith('aurora:')) return;
+        log(m.type + ' ' + JSON.stringify(m.payload ?? {}));
+      });
+    </script>
+  </body>
+</html>

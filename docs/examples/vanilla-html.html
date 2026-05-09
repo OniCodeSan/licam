@@ -1,0 +1,91 @@
+<!--
+  Aurora Realtime — vanilla HTML quickstart.
+
+  This page expects a join-token (mint via POST /v1/rooms/:id/join-token on
+  your backend). For a quick local test, run `pnpm seed:demo` and copy the
+  `embed test URL` it prints — its query params already contain everything
+  this page needs.
+-->
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Aurora — Vanilla HTML quickstart</title>
+    <style>
+      body {
+        font:
+          14px ui-monospace,
+          Menlo,
+          monospace;
+        background: #0a0a0f;
+        color: #e6e6f0;
+        padding: 24px;
+      }
+      .row {
+        margin-bottom: 8px;
+      }
+      pre {
+        background: #13131a;
+        padding: 8px;
+        border: 1px solid #2a2a3a;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Aurora Realtime — Vanilla HTML</h1>
+    <p>Pass <code>?apiBase=&amp;roomId=&amp;embedToken=</code> in the URL.</p>
+    <div class="row">state: <code id="state">idle</code></div>
+    <div class="row">participants: <code id="count">0</code></div>
+    <h3>Events</h3>
+    <pre id="log"></pre>
+
+    <script src="https://unpkg.com/@aurora/sdk-js"></script>
+    <script>
+      const params = new URLSearchParams(window.location.search);
+      const apiBase = params.get('apiBase');
+      const roomId = params.get('roomId');
+      const embedToken = params.get('embedToken');
+      const expiresAtMs = Number(params.get('expiresAtMs')) || undefined;
+      if (!apiBase || !roomId || !embedToken) {
+        document.body.innerHTML +=
+          '<p style="color:#ff8b8b">Missing apiBase / roomId / embedToken in URL.</p>';
+        throw new Error('missing params');
+      }
+
+      const stateEl = document.getElementById('state');
+      const countEl = document.getElementById('count');
+      const logEl = document.getElementById('log');
+      let count = 0;
+      const log = (line) => {
+        logEl.textContent = line + '\n' + logEl.textContent;
+      };
+
+      const room = new AuroraRealtime.AuroraRoom({
+        apiBase,
+        roomId,
+        token: embedToken,
+        tokenExpiresAtMs: expiresAtMs,
+        debug: true,
+      });
+
+      room.on('state:changed', ({ state }) => {
+        stateEl.textContent = state;
+      });
+      room.on('connected', ({ sessionId }) => log('connected sessionId=' + sessionId));
+      room.on('participant:joined', (p) => {
+        count += 1;
+        countEl.textContent = count;
+        log('joined ' + p.identity);
+      });
+      room.on('participant:left', (p) => {
+        count = Math.max(0, count - 1);
+        countEl.textContent = count;
+        log('left ' + p.identity);
+      });
+      room.on('error', (e) => log('error ' + e.code + ' ' + e.message));
+
+      room.connect();
+    </script>
+  </body>
+</html>

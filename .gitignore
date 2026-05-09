@@ -27,3 +27,6 @@ pids
 
 # Drizzle introspection cache
 drizzle/.snapshot.json
+
+# Local demo seed state (refreshed on every `pnpm seed:demo`)
+.demo.json

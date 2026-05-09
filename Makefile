@@ -76,6 +76,9 @@ db-studio:
 openapi:
 	$(COMPOSE) exec api pnpm --filter @aurora/api openapi:export
 
+seed-demo:
+	pnpm seed:demo
+
 clean:
 	$(COMPOSE) down -v
 

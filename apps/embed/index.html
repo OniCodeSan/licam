@@ -2,28 +2,150 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>Aurora Realtime — Embed</title>
     <style>
+      :root {
+        color-scheme: dark;
+        --bg: #0a0a0f;
+        --panel: #121220;
+        --line: #21213a;
+        --fg: #e6e6f0;
+        --muted: #8a8aa0;
+        --accent: #6f7eff;
+        --ok: #6dd29c;
+        --warn: #ffd16e;
+        --err: #ff8b8b;
+      }
+      * {
+        box-sizing: border-box;
+      }
       html,
+      body,
+      #root {
+        height: 100%;
+      }
       body {
         margin: 0;
-        height: 100%;
-        background: #0a0a0f;
-        color: #e6e6f0;
-        font-family: system-ui;
+        background: var(--bg);
+        color: var(--fg);
+        font:
+          13px/1.4 ui-sans-serif,
+          system-ui,
+          -apple-system,
+          Segoe UI,
+          Roboto,
+          sans-serif;
+        /* Honour iOS safe areas so the embed looks right inside hosted iframes. */
+        padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+          env(safe-area-inset-left);
       }
-      .placeholder {
+      #root {
         display: flex;
         align-items: center;
         justify-content: center;
-        height: 100%;
-        opacity: 0.6;
+        padding: 16px;
+      }
+      .panel {
+        width: 100%;
+        max-width: 480px;
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 20px;
+      }
+      .row {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        margin-bottom: 12px;
+      }
+      .dot {
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        background: var(--muted);
+        flex-shrink: 0;
+      }
+      .dot.ok {
+        background: var(--ok);
+      }
+      .dot.warn {
+        background: var(--warn);
+      }
+      .dot.err {
+        background: var(--err);
+      }
+      .label {
+        text-transform: uppercase;
+        font-size: 10px;
+        letter-spacing: 0.08em;
+        color: var(--muted);
+      }
+      .value {
+        font-weight: 500;
+      }
+      .small {
+        color: var(--muted);
+        font-size: 11px;
+      }
+      .overlay {
+        position: fixed;
+        inset: 0;
+        background: rgba(10, 10, 15, 0.85);
+        display: none;
+        align-items: center;
+        justify-content: center;
+        backdrop-filter: blur(6px);
+        z-index: 10;
+      }
+      .overlay.visible {
+        display: flex;
+      }
+      .overlay .panel {
+        text-align: center;
+      }
+      pre {
+        white-space: pre-wrap;
+        word-break: break-word;
+        background: rgba(0, 0, 0, 0.3);
+        padding: 8px;
+        border-radius: 8px;
+        font-size: 11px;
       }
     </style>
   </head>
   <body>
-    <div class="placeholder">Aurora Embed — Phase 0 placeholder</div>
+    <div id="root">
+      <div class="panel" id="panel">
+        <div class="row">
+          <span class="dot" id="dot"></span>
+          <div>
+            <div class="label">Aurora Realtime</div>
+            <div class="value" id="state">idle</div>
+          </div>
+        </div>
+        <div class="row">
+          <div>
+            <div class="label">Room</div>
+            <div class="value small" id="room">—</div>
+          </div>
+        </div>
+        <div class="row">
+          <div>
+            <div class="label">Participants</div>
+            <div class="value" id="count">0</div>
+          </div>
+        </div>
+        <div class="small" id="hint">Waiting for token…</div>
+      </div>
+    </div>
+    <div class="overlay" id="reconnect">
+      <div class="panel">
+        <div class="value">Reconnecting…</div>
+        <div class="small" id="reconnect-detail"></div>
+      </div>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

@@ -20,6 +20,7 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "verify": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test",
+    "seed:demo": "tsx scripts/seed-demo.ts",
     "clean": "turbo run clean && rm -rf node_modules"
   },
   "devDependencies": {
@@ -30,6 +31,7 @@
     "eslint-plugin-import-x": "^4.4.2",
     "eslint-plugin-promise": "^7.1.0",
     "prettier": "^3.3.3",
+    "tsx": "^4.19.1",
     "turbo": "^2.1.3",
     "typescript": "^5.6.3",
     "typescript-eslint": "^8.13.0",
