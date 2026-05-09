@@ -4,15 +4,23 @@
 
 ## 0. Run the stack locally
 
+Everything is in Docker. No host installs except Docker itself.
+
 ```sh
 git clone https://github.com/OniCodeSan/licam.git aurora
 cd aurora
-make up           # docker compose: postgres, redis, livekit, minio, api, worker
+make up           # api, worker, postgres, redis, livekit, minio,
+                  # embed (5175), reference apps (5180), inspector (4040)
 make migrate      # apply database migrations
 pnpm seed:demo    # creates a workspace, project, API key, and room
+make demo         # prints the URLs you'll want to open
 ```
 
-The seed script writes `.demo.json` and prints two URLs you can paste into a browser.
+Optional: synthetic activity so the room feels populated —
+
+```sh
+make demo-activity ARGS="--viewers=10 --duration=180"
+```
 
 ## 1. Mint an embed token from your backend
 
@@ -90,13 +98,15 @@ X-API-Key: ak_live_…
 
 Verify the signature using `scripts/verify-webhook.ts` as a reference (or any HMAC-SHA256 library — the algorithm matches Stripe's).
 
-For local dev, use the bundled webhook inspector:
+For local dev, the webhook inspector is part of the docker stack and runs at <http://localhost:4040>. Configure an endpoint that uses the docker-network hostname so the API container can reach it:
 
 ```sh
-pnpm demo:inspector  # http://localhost:4040
+curl -X POST http://localhost:3000/v1/projects/$PROJECT_ID/webhooks \
+  -H "X-API-Key: $API_KEY" -H "Content-Type: application/json" \
+  -d '{"url":"http://inspector:4040/hook","events":["*"]}'
 ```
 
-Point your endpoint at `http://host.docker.internal:4040/hook` from the dockerised Aurora and watch deliveries arrive in real time.
+Then open <http://localhost:4040> on the host to watch deliveries arrive live (signature status, headers, parsed body).
 
 ## 4. Production
 

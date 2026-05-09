@@ -13,28 +13,31 @@ The companion examples in [`docs/examples/`](../docs/examples/) cover smaller su
 
 ## Run any of them locally
 
+Everything is in Docker — no host installs needed except Docker itself.
+
 ```sh
-# 1. Start the Aurora stack
+# 1. Start the full Aurora stack (api, worker, livekit, postgres, redis,
+#    minio, embed app, examples server, webhook inspector).
 make up
 
-# 2. Seed a demo workspace + room and capture a join URL
+# 2. Seed a demo workspace + room. Writes .demo.json + prints a join URL.
 pnpm seed:demo
 
-# 3. Optional: spin up synthetic activity so the room feels populated
-pnpm demo:activity
+# 3. Print the URLs you'll want
+make demo
 
-# 4. Open one of the reference pages with the seed params
-#    (replace ROOM, TOKEN, EXP, APIBASE with the values printed by step 2)
-open "examples/webinar/index.html?apiBase=http://localhost:3000&roomId=ROOM&embedToken=TOKEN&expiresAtMs=EXP"
+# 4. Optional: synthetic viewers + chat + reactions, in docker
+make demo-activity ARGS="--viewers=10 --duration=180"
 ```
 
-You can serve any reference app over a real port (Aurora's CORS rules require a real origin in some cases):
+Then open any of:
 
-```sh
-cd examples/webinar
-python3 -m http.server 5180
-# then open http://localhost:5180/?apiBase=…&roomId=…&embedToken=…
-```
+- http://localhost:5180/webinar/?apiBase=…&roomId=…&embedToken=…
+- http://localhost:5180/lms-classroom/?…&role=host _(teacher view)_
+- http://localhost:5180/support-widget/?…
+- http://localhost:5180/creator-livestream/?…
+
+(Use the URL params printed by `pnpm seed:demo`.)
 
 ## What to evaluate
 

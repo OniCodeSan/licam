@@ -207,6 +207,62 @@ services:
       - "5175:80"
     networks: [aurora]
 
+  # Reference apps — static HTML at http://localhost:5180/
+  examples:
+    image: aurora/examples:dev
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/examples.Dockerfile
+    container_name: aurora-examples
+    ports:
+      - "5180:80"
+    networks: [aurora]
+
+  # Local webhook inspector — http://localhost:4040
+  # Captures any POST and renders an SSE-driven UI. From inside this docker
+  # network, customer webhooks should target `http://inspector:4040/hook`;
+  # from the host machine, use `http://localhost:4040`.
+  inspector:
+    image: aurora/devbox:dev
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/devbox.Dockerfile
+      target: prod
+    container_name: aurora-inspector
+    ports:
+      - "4040:4040"
+    environment:
+      INSPECTOR_PORT: "4040"
+      AURORA_WEBHOOK_SECRET: ${AURORA_WEBHOOK_SECRET:-}
+    networks: [aurora]
+
+  # Activity simulator — on-demand only.
+  #   make demo-activity
+  # or:
+  #   docker compose --profile demo -f infrastructure/compose/docker-compose.yml \
+  #     -f infrastructure/compose/docker-compose.dev.yml run --rm activity \
+  #     --viewers=8 --duration=120
+  activity:
+    image: aurora/devbox:dev
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/devbox.Dockerfile
+      target: prod
+    profiles: ["demo"]
+    working_dir: /app
+    volumes:
+      - ../../.demo.json:/app/.demo.json:ro
+    environment:
+      # Inside the docker network, `api` is the api container; the apiBase
+      # baked into .demo.json (http://localhost:3000) wouldn't resolve here.
+      AURORA_API_BASE: http://api:3000
+    entrypoint: ["pnpm", "--filter", "@aurora/devbox", "activity"]
+    command: []
+    networks: [aurora]
+    depends_on:
+      api:
+        condition: service_healthy
+
   nginx:
     image: nginx:alpine
     container_name: aurora-nginx

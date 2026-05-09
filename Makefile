@@ -10,7 +10,7 @@ COMPOSE_PROD := docker compose --project-directory . \
 	-f infrastructure/compose/docker-compose.yml \
 	-f infrastructure/compose/docker-compose.prod.yml
 
-.PHONY: help dev up down logs ps build rebuild exec sh psql redis-cli migrate db-generate db-studio clean nuke prod-bootstrap prod-up prod-down prod-logs prod-build
+.PHONY: help dev up down logs ps build rebuild exec sh psql redis-cli migrate db-generate db-studio clean nuke prod-bootstrap prod-up prod-down prod-logs prod-build demo demo-activity demo-stop
 
 help:
 	@echo "Aurora Realtime — make targets"
@@ -31,6 +31,10 @@ help:
 	@echo "  make db-studio         launch Drizzle Studio"
 	@echo "  make clean             stop and remove volumes"
 	@echo "  make nuke              clean + prune images"
+	@echo "  --- demo / sandbox ---"
+	@echo "  make demo              seed + open reference apps + show URLs"
+	@echo "  make demo-activity     spin up synthetic viewers (in docker)"
+	@echo "  make demo-stop         stop the activity simulator"
 	@echo "  --- production self-hosted ---"
 	@echo "  make prod-bootstrap    one-shot installer (env, secrets, migrations, services)"
 	@echo "  make prod-up           start the production overlay"
@@ -95,6 +99,29 @@ clean:
 
 nuke: clean
 	docker system prune -f
+
+demo:
+	@test -f .demo.json || pnpm seed:demo
+	@echo ""
+	@echo "  reference apps : http://localhost:5180/"
+	@echo "    webinar       : http://localhost:5180/webinar/"
+	@echo "    LMS           : http://localhost:5180/lms-classroom/"
+	@echo "    support       : http://localhost:5180/support-widget/"
+	@echo "    creator       : http://localhost:5180/creator-livestream/"
+	@echo "  embed app      : http://localhost:5175/"
+	@echo "  webhook insp.  : http://localhost:4040/"
+	@echo "  operator cons. : http://localhost:3000/admin/"
+	@echo ""
+	@echo "  Append the URL params printed by \`pnpm seed:demo\` to any of the above."
+
+# Run the activity simulator inside docker. Extra args go through ARGS=…
+# Example: make demo-activity ARGS="--viewers=20 --duration=300"
+demo-activity:
+	$(COMPOSE) --profile demo run --rm activity $(ARGS)
+
+demo-stop:
+	$(COMPOSE) --profile demo stop activity || true
+	$(COMPOSE) --profile demo rm -f activity || true
 
 prod-bootstrap:
 	./scripts/install/bootstrap.sh

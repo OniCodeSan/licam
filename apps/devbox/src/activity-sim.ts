@@ -73,9 +73,12 @@ function parseCli(): Cli {
   const num = (v: unknown, d: number): number =>
     typeof v === 'string' ? Number.parseFloat(v) || d : d;
   const state = loadDemoState();
-  const apiBase = (values['api-base'] as string) ?? state?.apiBase;
-  const apiKey = (values['api-key'] as string) ?? state?.apiKey;
-  const roomId = (values['room-id'] as string) ?? state?.roomId;
+  // Resolution order for each value: --flag → env var → .demo.json.
+  // Env vars let containerised callers override the host-flavoured apiBase
+  // baked into .demo.json (which uses localhost:3000) with `http://api:3000`.
+  const apiBase = (values['api-base'] as string) ?? process.env.AURORA_API_BASE ?? state?.apiBase;
+  const apiKey = (values['api-key'] as string) ?? process.env.AURORA_API_KEY ?? state?.apiKey;
+  const roomId = (values['room-id'] as string) ?? process.env.AURORA_ROOM_ID ?? state?.roomId;
   if (!apiBase || !apiKey || !roomId) {
     console.error(
       '[activity] missing demo config — run `pnpm seed:demo` first OR pass --api-base --api-key --room-id explicitly',
