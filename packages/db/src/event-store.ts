@@ -3,9 +3,9 @@
  * idempotent upsert on `event_id` (the unique constraint is the last-line
  * guarantee). Returns `true` if the row was newly inserted.
  */
-import type { EventStore, TypedAuroraEvent } from '@aurora/shared';
-import { eventLog } from './schema/events.js';
+import { metrics, type EventStore, type TypedAuroraEvent } from '@aurora/shared';
 import type { DbClient } from './client.js';
+import { eventLog } from './schema/events.js';
 
 export class PostgresEventStore implements EventStore {
   constructor(private readonly db: DbClient) {}
@@ -26,6 +26,11 @@ export class PostgresEventStore implements EventStore {
       })
       .onConflictDoNothing({ target: eventLog.eventId })
       .returning({ id: eventLog.id });
-    return inserted.length > 0;
+    if (inserted.length > 0) {
+      metrics.eventPersistedTotal.inc({ type: event.type });
+      return true;
+    }
+    metrics.eventDuplicateDropTotal.inc({ type: event.type });
+    return false;
   }
 }

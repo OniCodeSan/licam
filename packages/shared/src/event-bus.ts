@@ -9,6 +9,7 @@
  * apps/worker and lands when projection/webhook workers do.
  */
 import type { TypedAuroraEvent } from './events.js';
+import { metrics } from './metrics.js';
 
 export interface EventBus {
   publish(event: TypedAuroraEvent): Promise<string>;
@@ -41,21 +42,30 @@ export class RedisStreamsEventBus implements EventBus {
     // XADD <key> MAXLEN ~ <n> * event <json> type <type> projectId <id>
     // Indexed metadata fields make consumer-side filtering cheap (XADD
     // ignores duplicate indexed columns; we rely on the JSON for everything).
-    const id = await this.redis.xadd(
-      this.streamKey,
-      'MAXLEN',
-      '~',
-      this.maxLen,
-      '*',
-      'event',
-      JSON.stringify(event),
-      'type',
-      event.type,
-      'projectId',
-      event.projectId,
-    );
-    if (!id) throw new Error('event_bus_publish_failed');
-    return id;
+    try {
+      const id = await this.redis.xadd(
+        this.streamKey,
+        'MAXLEN',
+        '~',
+        this.maxLen,
+        '*',
+        'event',
+        JSON.stringify(event),
+        'type',
+        event.type,
+        'projectId',
+        event.projectId,
+      );
+      if (!id) {
+        metrics.eventPublishFailuresTotal.inc({ type: event.type });
+        throw new Error('event_bus_publish_failed');
+      }
+      metrics.eventPublishedTotal.inc({ type: event.type });
+      return id;
+    } catch (err) {
+      metrics.eventPublishFailuresTotal.inc({ type: event.type });
+      throw err;
+    }
   }
 }
 

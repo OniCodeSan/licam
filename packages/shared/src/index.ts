@@ -5,3 +5,4 @@ export * from './event-store.js';
 export * from './events.js';
 export * from './idempotency.js';
 export * from './logger.js';
+export * from './metrics.js';

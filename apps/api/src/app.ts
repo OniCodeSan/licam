@@ -31,6 +31,7 @@ import { apiKeysRoutes } from './modules/api-keys/routes.js';
 import { authRoutes } from './modules/auth/routes.js';
 import { healthRoutes } from './modules/health/routes.js';
 import { liveRoutes } from './modules/live/routes.js';
+import { metricsRoutes } from './modules/metrics/routes.js';
 import { projectsRoutes } from './modules/projects/routes.js';
 import { roomsRoutes } from './modules/rooms/routes.js';
 import { authApiKeyPlugin } from './plugins/auth-apikey.js';
@@ -138,6 +139,7 @@ export async function buildApp(env: Env) {
 
   // ---------- Routes ----------
   await app.register(healthRoutes);
+  await app.register(metricsRoutes);
   await app.register(authRoutes, { prefix: '/v1/auth' });
   await app.register(projectsRoutes, { prefix: '/v1/projects' });
   await app.register(apiKeysRoutes, { prefix: '/v1/projects' });

@@ -16,30 +16,34 @@
  *   1. PresenceRegistry.leave (Redis ZREM).
  *   2. UPDATE live_participants SET left_at = now() (idempotent on resend).
  *   3. Persist + publish viewer.left with reason.
- *   4. endSessionIfEmpty: if the room is now empty, close the live_session
- *      (we may revisit this later — a short grace period would be friendlier).
+ *   4. endSessionIfEmpty: if the room is now empty, close the live_session.
+ *
+ * Cross-node: Phase 1.5 wires the @socket.io/redis-adapter so multi-node
+ * deployments fan out broadcasts via Redis pub/sub without code changes.
  *
  * Rate limit: per-socket ConnectionRateLimiter; applies to chat / reaction /
- * presence kinds. Phase 1 carries only `presence:heartbeat` from the client;
- * the limiter is wired so chat lands cleanly later.
+ * presence kinds.
  */
 import type { Server as HttpServer } from 'node:http';
 import { schema, type DbClient } from '@aurora/db';
 import {
   ConnectionRateLimiter,
   PresenceRegistry,
-  type PresenceRedis,
   verifyWsConnection,
   type VerifiedWsConnection,
 } from '@aurora/realtime-core';
 import {
   buildEvent,
+  metrics,
+  timeRedisOp,
   type EventBus,
   type EventStore,
   type IdempotencyStore,
   type Logger,
 } from '@aurora/shared';
+import { createAdapter } from '@socket.io/redis-adapter';
 import { and, eq, isNull } from 'drizzle-orm';
+import type { Redis } from 'ioredis';
 import { Server as IOServer, type Namespace, type Socket } from 'socket.io';
 import { ensureActiveSession, endSessionIfEmpty } from './session-registry.js';
 
@@ -60,7 +64,7 @@ interface SocketState {
 export interface MountGatewayOptions {
   http: HttpServer;
   db: DbClient;
-  redis: PresenceRedis;
+  redis: Redis;
   eventBus: EventBus;
   eventStore: EventStore;
   idempotency: IdempotencyStore;
@@ -83,9 +87,15 @@ export function mountRealtimeGateway(opts: MountGatewayOptions): RealtimeGateway
     path: '/socket.io',
     serveClient: false,
     cors: { origin: true, credentials: true },
-    // We expect short bursts of small messages; tighten the payload ceiling.
     maxHttpBufferSize: 64 * 1024,
   });
+
+  // Cross-node fanout via Redis pub/sub. Pub uses the existing client; sub
+  // gets its own connection because ioredis blocks the main client while
+  // SUBSCRIBEd.
+  const subRedis = opts.redis.duplicate();
+  io.adapter(createAdapter(opts.redis, subRedis));
+  log.info('socketio_redis_adapter_enabled');
 
   const ns = io.of(NAMESPACE);
 
@@ -99,6 +109,7 @@ export function mountRealtimeGateway(opts: MountGatewayOptions): RealtimeGateway
       (socket.handshake.query?.roomId as string | undefined);
 
     if (!token || !roomId) {
+      metrics.wsConnectTotal.inc({ result: 'fail', reason: 'missing_params' });
       return next(new Error('missing_token_or_room'));
     }
 
@@ -111,11 +122,11 @@ export function mountRealtimeGateway(opts: MountGatewayOptions): RealtimeGateway
       },
     )
       .then((claims) => {
-        // Stash on socket.data — Socket.IO's typed payload bag.
         (socket.data as { claims?: VerifiedWsConnection }).claims = claims;
         next();
       })
       .catch((err: Error) => {
+        metrics.wsConnectTotal.inc({ result: 'fail', reason: err.message || 'auth_error' });
         log.warn({ err: err.message, socketId: socket.id }, 'ws_auth_failed');
         next(new Error(err.message));
       });
@@ -130,6 +141,7 @@ export function mountRealtimeGateway(opts: MountGatewayOptions): RealtimeGateway
     }
 
     void onConnect(socket, claims).catch((err: Error) => {
+      metrics.wsConnectTotal.inc({ result: 'fail', reason: 'setup_error' });
       log.error({ err, socketId: socket.id }, 'connection_setup_failed');
       socket.disconnect(true);
     });
@@ -147,10 +159,8 @@ export function mountRealtimeGateway(opts: MountGatewayOptions): RealtimeGateway
     childLog.info('ws_connected_start');
 
     const { session, created: sessionCreated } = await ensureActiveSession(opts.db, claims.roomId);
+    if (sessionCreated) metrics.sessionStartedTotal.inc();
 
-    // INSERT participant row. The uniq idx on (session_id, connection_id)
-    // is the source of truth — if we get a 23505 it means this socket id
-    // already registered (double-fired connection); we treat as no-op.
     try {
       await opts.db.insert(schema.liveParticipants).values({
         sessionId: session.id,
@@ -163,7 +173,12 @@ export function mountRealtimeGateway(opts: MountGatewayOptions): RealtimeGateway
       childLog.warn('participant_already_registered');
     }
 
-    await presence.heartbeat(claims.roomId, socket.id);
+    const stopHb = timeRedisOp('zadd');
+    try {
+      await presence.heartbeat(claims.roomId, socket.id);
+    } finally {
+      stopHb();
+    }
     await socket.join(`room:${claims.roomId}`);
 
     const joinedEvent = buildEvent({
@@ -193,7 +208,10 @@ export function mountRealtimeGateway(opts: MountGatewayOptions): RealtimeGateway
       rateLimiter: new ConnectionRateLimiter(),
     });
 
-    // Notify the client + room.
+    metrics.wsConnectTotal.inc({ result: 'ok', reason: 'ok' });
+    metrics.wsConnectionsActive.inc();
+    metrics.roomParticipants.inc({ roomId: claims.roomId });
+
     socket.emit('connected', {
       sessionId: session.id,
       heartbeatMs: HEARTBEAT_HINT_MS,
@@ -208,15 +226,19 @@ export function mountRealtimeGateway(opts: MountGatewayOptions): RealtimeGateway
       if (!s) return;
       const r = s.rateLimiter.consume('presence');
       if (!r.allowed) {
+        metrics.wsRateLimitDropTotal.inc({ kind: 'presence' });
         if (r.shouldKill) {
+          metrics.wsKilledByLimiterTotal.inc();
           childLog.warn({ violations: r.violations }, 'rate_limit_kill');
           socket.disconnect(true);
         }
         return;
       }
+      const stop = timeRedisOp('zadd');
       void presence
         .heartbeat(s.roomId, socket.id)
-        .catch((err: Error) => childLog.warn({ err }, 'heartbeat_failed'));
+        .catch((err: Error) => childLog.warn({ err }, 'heartbeat_failed'))
+        .finally(stop);
     });
 
     socket.on('disconnect', (reason) => {
@@ -238,11 +260,12 @@ export function mountRealtimeGateway(opts: MountGatewayOptions): RealtimeGateway
       sessionId: s.sessionId,
     });
 
-    await presence.leave(s.roomId, socket.id).catch((err: Error) => {
-      childLog.warn({ err }, 'presence_leave_failed');
-    });
+    const stopLeave = timeRedisOp('zrem');
+    await presence
+      .leave(s.roomId, socket.id)
+      .catch((err: Error) => childLog.warn({ err }, 'presence_leave_failed'))
+      .finally(stopLeave);
 
-    // Idempotent left_at — if already set, the WHERE narrows it out.
     await opts.db
       .update(schema.liveParticipants)
       .set({ leftAt: new Date() })
@@ -276,12 +299,15 @@ export function mountRealtimeGateway(opts: MountGatewayOptions): RealtimeGateway
     await opts.eventBus.publish(leftEvent);
     childLog.info({ eventId: leftEvent.eventId, reason: wsReason, watchTimeMs }, 'viewer.left');
 
+    metrics.wsDisconnectTotal.inc({ reason: wsReason });
+    metrics.wsConnectionsActive.dec();
+    metrics.roomParticipants.dec({ roomId: s.roomId });
+
     socket.to(`room:${s.roomId}`).emit('participant:left', {
       identity: s.identity,
       reason: wsReason,
     });
 
-    // Close the session if the room is now empty.
     const { ended } = await endSessionIfEmpty(opts.db, s.sessionId);
     if (ended) {
       const endedEvent = buildEvent({
@@ -294,14 +320,14 @@ export function mountRealtimeGateway(opts: MountGatewayOptions): RealtimeGateway
         payload: {
           sessionId: s.sessionId,
           durationMs: Date.now() - s.joinedAtMs,
-          peakViewers: 0, // Phase 6 analytics will compute this from event_log.
+          peakViewers: 0,
         },
       });
       await opts.eventStore.persist(endedEvent);
       await opts.eventBus.publish(endedEvent);
       childLog.info({ eventId: endedEvent.eventId }, 'live.ended');
+      metrics.sessionEndedTotal.inc({ reason: 'last_viewer_left' });
 
-      // Reset room status to 'ended'.
       await opts.db
         .update(schema.rooms)
         .set({ status: 'ended' })
@@ -314,12 +340,12 @@ export function mountRealtimeGateway(opts: MountGatewayOptions): RealtimeGateway
     ns,
     shutdown: async () => {
       await io.close();
+      subRedis.disconnect();
     },
   };
 }
 
 function mapDisconnectReason(reason: string): 'left' | 'disconnected' | 'kicked' {
-  // Socket.IO disconnect reasons: client/server initiated, transport close, etc.
   if (reason === 'client namespace disconnect' || reason === 'server namespace disconnect') {
     return 'left';
   }
