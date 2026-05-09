@@ -1,44 +1,68 @@
 /**
- * Auth skeleton — Phase 0.
+ * Auth skeleton — Phase 0/0.5.
  * Just enough endpoints to prove the auth pipeline (DB → password → JWT) end-to-end.
  * Workspace/project management lands in Phase 1.
  */
-import type { FastifyPluginAsync } from 'fastify';
-import { z } from 'zod';
-import { eq, sql } from 'drizzle-orm';
-import { schema } from '@aurora/db';
 import {
   hashPassword,
   signSessionToken,
   verifyPassword,
+  verifyToken,
+  type SessionClaims,
 } from '@aurora/auth-core';
+import { schema } from '@aurora/db';
 import { ConflictError, UnauthorizedError } from '@aurora/shared';
+import { eq, sql } from 'drizzle-orm';
+import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
+import { z } from 'zod';
 
-export const authRoutes: FastifyPluginAsync = async (app) => {
-  const SESSION_TTL_S = 60 * 60 * 12; // 12h
+const SESSION_TTL_S = 60 * 60 * 12; // 12h
 
+const authResponse = z.object({
+  token: z.string(),
+  expiresIn: z.number().int(),
+  user: z.object({ id: z.string().uuid(), email: z.string().email() }),
+  workspace: z.object({ id: z.string().uuid(), slug: z.string().optional() }),
+});
+
+const meResponse = z.object({
+  userId: z.string().uuid(),
+  workspaceId: z.string().uuid(),
+  cls: z.string(),
+});
+
+const registerBody = z.object({
+  email: z.string().email(),
+  password: z.string().min(12),
+  displayName: z.string().min(1).max(120).optional(),
+  workspaceSlug: z
+    .string()
+    .min(2)
+    .max(64)
+    .regex(/^[a-z0-9-]+$/, 'lowercase letters, numbers, hyphens'),
+  workspaceName: z.string().min(1).max(120),
+});
+
+const loginBody = z.object({
+  email: z.string().email(),
+  password: z.string().min(1),
+});
+
+export const authRoutes: FastifyPluginAsyncZod = async (app) => {
   // -------- POST /v1/auth/register --------
   app.post(
     '/register',
     {
       schema: {
-        body: z.object({
-          email: z.string().email(),
-          password: z.string().min(12),
-          displayName: z.string().min(1).max(120).optional(),
-          workspaceSlug: z
-            .string()
-            .min(2)
-            .max(64)
-            .regex(/^[a-z0-9-]+$/, 'lowercase letters, numbers, hyphens'),
-          workspaceName: z.string().min(1).max(120),
-        }),
+        tags: ['auth'],
+        summary: 'Create a workspace + owner user.',
+        body: registerBody,
+        response: { 200: authResponse, 409: z.any() },
       },
     },
     async (req) => {
       const { email, password, displayName, workspaceSlug, workspaceName } = req.body;
 
-      // Conflict on existing email or slug — caught here rather than relying on a raw DB error.
       const [existingUser] = await app.db
         .select({ id: schema.users.id })
         .from(schema.users)
@@ -55,7 +79,6 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
 
       const passwordHash = await hashPassword(password);
 
-      // Single transaction: create workspace + user + owner membership.
       const result = await app.db.transaction(async (tx) => {
         const [user] = await tx
           .insert(schema.users)
@@ -75,7 +98,7 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
 
       const token = await signSessionToken(
         { sub: result.user.id, workspaceId: result.workspace.id },
-        { secret: app.env.JWT_SECRET, ttl: SESSION_TTL_S },
+        { secret: app.env.JWT_SECRET, ttl: SESSION_TTL_S, audience: 'aurora-dashboard' },
       );
 
       return {
@@ -92,10 +115,10 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     '/login',
     {
       schema: {
-        body: z.object({
-          email: z.string().email(),
-          password: z.string().min(1),
-        }),
+        tags: ['auth'],
+        summary: 'Exchange email + password for a session JWT.',
+        body: loginBody,
+        response: { 200: authResponse, 401: z.any() },
       },
     },
     async (req) => {
@@ -115,7 +138,6 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
       const ok = await verifyPassword(password, user.passwordHash);
       if (!ok) throw new UnauthorizedError('invalid_credentials');
 
-      // First workspace this user owns — Phase 1 will add a workspace picker.
       const [membership] = await app.db
         .select({ workspaceId: schema.workspaceMembers.workspaceId })
         .from(schema.workspaceMembers)
@@ -126,7 +148,7 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
 
       const token = await signSessionToken(
         { sub: user.id, workspaceId: membership.workspaceId },
-        { secret: app.env.JWT_SECRET, ttl: SESSION_TTL_S },
+        { secret: app.env.JWT_SECRET, ttl: SESSION_TTL_S, audience: 'aurora-dashboard' },
       );
 
       return {
@@ -139,13 +161,30 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
   );
 
   // -------- GET /v1/auth/me --------
-  app.get('/me', async (req) => {
-    await req.jwtVerify();
-    const claims = req.user as { sub: string; workspaceId: string; cls: string };
-    return {
-      userId: claims.sub,
-      workspaceId: claims.workspaceId,
-      cls: claims.cls,
-    };
-  });
+  app.get(
+    '/me',
+    {
+      schema: {
+        tags: ['auth'],
+        summary: 'Return the calling user identity (session JWT required).',
+        security: [{ bearerAuth: [] }],
+        response: { 200: meResponse, 401: z.any() },
+      },
+    },
+    async (req) => {
+      const auth = req.headers.authorization;
+      if (!auth?.startsWith('Bearer ')) throw new UnauthorizedError('missing_token');
+      const token = auth.slice('Bearer '.length);
+      let claims: SessionClaims;
+      try {
+        claims = await verifyToken<SessionClaims>(token, app.env.JWT_SECRET, {
+          audience: 'aurora-dashboard',
+        });
+      } catch {
+        throw new UnauthorizedError('invalid_token');
+      }
+      if (claims.cls !== 'session') throw new UnauthorizedError('wrong_token_class');
+      return { userId: claims.sub, workspaceId: claims.workspaceId, cls: claims.cls };
+    },
+  );
 };

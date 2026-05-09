@@ -1,7 +1,23 @@
 /**
- * Domain error hierarchy. Every thrown error in the platform should map to one of these
- * so the API layer can translate them into stable HTTP responses + error codes.
+ * Domain error hierarchy + standardized serialization.
+ * Every thrown error in the platform should map to one of these so the API
+ * layer can translate them into stable HTTP responses + error codes.
+ *
+ * `serializeError` is the canonical wire shape — used by:
+ *   - Fastify error handler (HTTP responses)
+ *   - webhook delivery payloads
+ *   - structured log records
  */
+
+export interface SerializedError {
+  error: string;
+  message: string;
+  statusCode: number;
+  details?: unknown;
+  requestId?: string;
+  correlationId?: string;
+}
+
 export class AuroraError extends Error {
   readonly code: string;
   readonly statusCode: number;
@@ -56,4 +72,42 @@ export class RateLimitedError extends AuroraError {
     super('rate_limited', message, 429);
     this.name = 'RateLimitedError';
   }
+}
+
+export interface SerializeContext {
+  requestId?: string;
+  correlationId?: string;
+  /** When false (default), unknown errors are scrubbed to "Internal server error". */
+  exposeInternal?: boolean;
+}
+
+export function serializeError(err: unknown, ctx: SerializeContext = {}): SerializedError {
+  if (err instanceof AuroraError) {
+    return {
+      error: err.code,
+      message: err.message,
+      statusCode: err.statusCode,
+      details: err.details,
+      requestId: ctx.requestId,
+      correlationId: ctx.correlationId,
+    };
+  }
+  // Fastify-style errors carry statusCode.
+  const e = err as { statusCode?: number; code?: string; message?: string };
+  if (typeof e.statusCode === 'number' && typeof e.message === 'string') {
+    return {
+      error: e.code ?? 'http_error',
+      message: e.message,
+      statusCode: e.statusCode,
+      requestId: ctx.requestId,
+      correlationId: ctx.correlationId,
+    };
+  }
+  return {
+    error: 'internal_error',
+    message: ctx.exposeInternal && err instanceof Error ? err.message : 'Internal server error',
+    statusCode: 500,
+    requestId: ctx.requestId,
+    correlationId: ctx.correlationId,
+  };
 }

@@ -11,8 +11,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  NODE_VERSION: '20'
-  PNPM_VERSION: '9.12.0'
+  NODE_VERSION: "20"
+  PNPM_VERSION: "9.12.0"
 
 jobs:
   # ------------------------------------------------------------
@@ -38,17 +38,8 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Format check
-        run: pnpm format:check
-
-      - name: Lint
-        run: pnpm lint
-
-      - name: Typecheck
-        run: pnpm typecheck
-
-      - name: Unit tests
-        run: pnpm test
+      - name: Verify (format + lint + typecheck + test)
+        run: pnpm verify
 
       - name: Build
         run: pnpm build

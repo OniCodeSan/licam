@@ -2,12 +2,12 @@
 
 ## Branch strategy
 
-| Branch       | Purpose                                                   |
-| ------------ | --------------------------------------------------------- |
-| `main`       | Production-ready. Protected. Tagged releases ship from here. |
-| `develop`    | Integration branch. All feature/fix work merges here first.  |
-| `feature/*`  | Branch off `develop` for new features.                       |
-| `fix/*`      | Branch off `develop` (or `main` for hotfixes) for bugfixes. |
+| Branch      | Purpose                                                      |
+| ----------- | ------------------------------------------------------------ |
+| `main`      | Production-ready. Protected. Tagged releases ship from here. |
+| `develop`   | Integration branch. All feature/fix work merges here first.  |
+| `feature/*` | Branch off `develop` for new features.                       |
+| `fix/*`     | Branch off `develop` (or `main` for hotfixes) for bugfixes.  |
 
 Hotfix flow: `fix/...` off `main` → PR back into `main` AND `develop`.
 
@@ -23,15 +23,15 @@ Hotfix flow: `fix/...` off `main` → PR back into `main` AND `develop`.
 
 Allowed types:
 
-| Type        | Use for                                                    |
-| ----------- | ---------------------------------------------------------- |
-| `feat:`     | A new user-facing feature.                                 |
-| `fix:`      | A bugfix.                                                  |
-| `refactor:` | Code change that neither fixes a bug nor adds a feature.   |
-| `chore:`    | Tooling, deps, lint config, etc.                           |
-| `docs:`     | Documentation-only changes.                                |
-| `infra:`    | Docker, CI, K8s, environment config.                       |
-| `test:`     | Adding or fixing tests only.                               |
+| Type        | Use for                                                  |
+| ----------- | -------------------------------------------------------- |
+| `feat:`     | A new user-facing feature.                               |
+| `fix:`      | A bugfix.                                                |
+| `refactor:` | Code change that neither fixes a bug nor adds a feature. |
+| `chore:`    | Tooling, deps, lint config, etc.                         |
+| `docs:`     | Documentation-only changes.                              |
+| `infra:`    | Docker, CI, K8s, environment config.                     |
+| `test:`     | Adding or fixing tests only.                             |
 
 Optional scope is the package or app name (`feat(api): ...`, `infra(docker): ...`).
 

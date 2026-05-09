@@ -8,11 +8,13 @@
     "./env": "./src/env.ts",
     "./events": "./src/events.ts",
     "./errors": "./src/errors.ts",
+    "./idempotency": "./src/idempotency.ts",
     "./logger": "./src/logger.ts"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
     "clean": "rm -rf dist .turbo"
   },
   "dependencies": {
@@ -21,6 +23,7 @@
     "zod": "^3.23.8"
   },
   "devDependencies": {
+    "@types/node": "^20.16.10",
     "typescript": "^5.6.3"
   }
 }

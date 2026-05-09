@@ -3,10 +3,9 @@
 // avoided to keep behavior consistent.
 
 import js from '@eslint/js';
-import tseslint from 'typescript-eslint';
 import importPlugin from 'eslint-plugin-import-x';
 import promisePlugin from 'eslint-plugin-promise';
-import unicornPlugin from 'eslint-plugin-unicorn';
+import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
   {
@@ -17,6 +16,8 @@ export default tseslint.config(
       '**/node_modules/**',
       '**/coverage/**',
       'packages/db/drizzle/**',
+      // macOS extended-attribute companion files created on some filesystems.
+      '**/._*',
     ],
   },
 
@@ -33,14 +34,22 @@ export default tseslint.config(
     plugins: {
       'import-x': importPlugin,
       promise: promisePlugin,
-      unicorn: unicornPlugin,
     },
     rules: {
       // ---- TypeScript ----
       '@typescript-eslint/consistent-type-imports': ['error', { prefer: 'type-imports' }],
-      '@typescript-eslint/no-unused-vars': ['error', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }],
-      '@typescript-eslint/no-misused-promises': ['error', { checksVoidReturn: { arguments: false } }],
+      '@typescript-eslint/no-unused-vars': [
+        'error',
+        { argsIgnorePattern: '^_', varsIgnorePattern: '^_' },
+      ],
+      '@typescript-eslint/no-misused-promises': [
+        'error',
+        { checksVoidReturn: { arguments: false } },
+      ],
       '@typescript-eslint/no-explicit-any': 'warn',
+      // Allow async functions that satisfy a Promise-returning interface
+      // without using await internally (e.g. `IdempotencyStore.acquire`).
+      '@typescript-eslint/require-await': 'off',
 
       // ---- Imports ----
       'import-x/order': [
@@ -56,11 +65,6 @@ export default tseslint.config(
       // ---- Promises ----
       'promise/no-return-wrap': 'error',
       'promise/param-names': 'error',
-
-      // ---- Unicorn (selectively enabled — it's opinionated) ----
-      'unicorn/no-process-exit': 'off', // entrypoints exit on fatal
-      'unicorn/prefer-top-level-await': 'off',
-      'unicorn/filename-case': ['error', { cases: { kebabCase: true, camelCase: true } }],
     },
   },
 
@@ -90,6 +94,9 @@ export default tseslint.config(
     rules: {
       '@typescript-eslint/no-explicit-any': 'off',
       '@typescript-eslint/no-non-null-assertion': 'off',
+      '@typescript-eslint/no-unsafe-assignment': 'off',
+      '@typescript-eslint/no-unsafe-argument': 'off',
+      '@typescript-eslint/no-unsafe-member-access': 'off',
     },
   },
 );

@@ -73,6 +73,9 @@ db-generate:
 db-studio:
 	$(COMPOSE) exec api pnpm --filter @aurora/db db:studio
 
+openapi:
+	$(COMPOSE) exec api pnpm --filter @aurora/api openapi:export
+
 clean:
 	$(COMPOSE) down -v
 

@@ -48,13 +48,13 @@ Add to `/etc/hosts`:
 
 Then nginx routes:
 
-| URL                              | Service     |
-| -------------------------------- | ----------- |
-| http://api.aurora.local          | API         |
-| http://dashboard.aurora.local    | Dashboard   |
-| http://viewer.aurora.local       | Viewer      |
-| http://embed.aurora.local        | Embed       |
-| http://localhost:9001            | MinIO console (admin/admin via .env) |
+| URL                           | Service                              |
+| ----------------------------- | ------------------------------------ |
+| http://api.aurora.local       | API                                  |
+| http://dashboard.aurora.local | Dashboard                            |
+| http://viewer.aurora.local    | Viewer                               |
+| http://embed.aurora.local     | Embed                                |
+| http://localhost:9001         | MinIO console (admin/admin via .env) |
 
 ---
 
@@ -93,50 +93,50 @@ licam/                              # canonical Aurora Realtime monorepo
 
 ## Available `make` targets
 
-| Target              | Effect                                     |
-| ------------------- | ------------------------------------------ |
-| `make up`           | Start the stack (detached).                |
-| `make down`         | Stop the stack.                            |
-| `make logs`         | Tail all logs.                             |
-| `make logs SERVICE=api` | Tail one service.                      |
-| `make migrate`      | Apply Drizzle migrations.                  |
-| `make db-generate`  | Regenerate migrations from the schema.     |
-| `make db-studio`    | Launch Drizzle Studio.                     |
-| `make psql`         | Open psql in the postgres container.       |
-| `make redis-cli`    | Open redis-cli.                            |
-| `make exec SERVICE=api CMD="…"` | Run an arbitrary command.      |
-| `make clean`        | Stop and **drop** volumes.                 |
-| `make nuke`         | `clean` + prune Docker images.             |
+| Target                          | Effect                                 |
+| ------------------------------- | -------------------------------------- |
+| `make up`                       | Start the stack (detached).            |
+| `make down`                     | Stop the stack.                        |
+| `make logs`                     | Tail all logs.                         |
+| `make logs SERVICE=api`         | Tail one service.                      |
+| `make migrate`                  | Apply Drizzle migrations.              |
+| `make db-generate`              | Regenerate migrations from the schema. |
+| `make db-studio`                | Launch Drizzle Studio.                 |
+| `make psql`                     | Open psql in the postgres container.   |
+| `make redis-cli`                | Open redis-cli.                        |
+| `make exec SERVICE=api CMD="…"` | Run an arbitrary command.              |
+| `make clean`                    | Stop and **drop** volumes.             |
+| `make nuke`                     | `clean` + prune Docker images.         |
 
 ---
 
 ## Tech stack
 
-| Layer        | Choice                                                    |
-| ------------ | --------------------------------------------------------- |
-| Monorepo     | pnpm workspaces + Turborepo                               |
-| Language     | TypeScript (strict, ESM only)                             |
-| API          | Fastify 5 + `@fastify/type-provider-zod`                  |
-| DB           | Postgres 16 + Drizzle ORM                                 |
-| Cache + Bus  | Redis 7 (BullMQ + Streams + Socket.IO adapter)            |
-| Media        | LiveKit (SFU, recording, TURN/STUN)                       |
-| Storage      | S3-compatible (MinIO locally)                             |
-| Auth         | JWT (jose) + argon2id-hashed API keys                     |
-| Frontend     | React 18 + Vite + Tailwind + Zustand + TanStack Query     |
-| Observ.      | pino structured logs + request IDs + readiness probes     |
-| Containers   | Docker Compose (dev) → Kubernetes (Phase 7)               |
+| Layer       | Choice                                                |
+| ----------- | ----------------------------------------------------- |
+| Monorepo    | pnpm workspaces + Turborepo                           |
+| Language    | TypeScript (strict, ESM only)                         |
+| API         | Fastify 5 + `@fastify/type-provider-zod`              |
+| DB          | Postgres 16 + Drizzle ORM                             |
+| Cache + Bus | Redis 7 (BullMQ + Streams + Socket.IO adapter)        |
+| Media       | LiveKit (SFU, recording, TURN/STUN)                   |
+| Storage     | S3-compatible (MinIO locally)                         |
+| Auth        | JWT (jose) + argon2id-hashed API keys                 |
+| Frontend    | React 18 + Vite + Tailwind + Zustand + TanStack Query |
+| Observ.     | pino structured logs + request IDs + readiness probes |
+| Containers  | Docker Compose (dev) → Kubernetes (Phase 7)           |
 
 ---
 
 ## Environment files
 
-| File                       | Purpose                                                  |
-| -------------------------- | -------------------------------------------------------- |
-| `.env.example`             | Committed template for local development.                |
-| `.env`                     | Local dev — copy from `.env.example`. **Never commit.**  |
-| `.env.local.example`       | Optional per-developer override template.                |
-| `.env.staging.example`     | Staging template — real values live in the secret store. |
-| `.env.production.example`  | Production template — real values live in the secret store. |
+| File                      | Purpose                                                     |
+| ------------------------- | ----------------------------------------------------------- |
+| `.env.example`            | Committed template for local development.                   |
+| `.env`                    | Local dev — copy from `.env.example`. **Never commit.**     |
+| `.env.local.example`      | Optional per-developer override template.                   |
+| `.env.staging.example`    | Staging template — real values live in the secret store.    |
+| `.env.production.example` | Production template — real values live in the secret store. |
 
 Validation runs on startup via `loadEnv()` (in `@aurora/shared`) — a single missing var fails fast with a readable error.
 
@@ -160,15 +160,15 @@ Validation runs on startup via `loadEnv()` (in `@aurora/shared`) — a single mi
 
 ## What lands in later phases
 
-| Phase | Scope                                                                |
-| ----- | -------------------------------------------------------------------- |
-| 1     | Workspaces / projects / API keys CRUD, rooms domain, dashboard MVP   |
-| 2     | LiveKit token mint, webhook handler, viewer joins live rooms         |
-| 3     | Socket.IO chat / presence / reactions, basic moderation              |
-| 4     | Recordings (LiveKit egress), customer webhooks with signing + DLQ    |
-| 5     | `sdk-js`, `sdk-react`, hosted iframe embed, public docs              |
-| 6     | Analytics rollup workers, dashboard charts, event explorer           |
-| 7     | Helm chart, RLS hardening, SSO, self-hosted enterprise installer     |
+| Phase | Scope                                                              |
+| ----- | ------------------------------------------------------------------ |
+| 1     | Workspaces / projects / API keys CRUD, rooms domain, dashboard MVP |
+| 2     | LiveKit token mint, webhook handler, viewer joins live rooms       |
+| 3     | Socket.IO chat / presence / reactions, basic moderation            |
+| 4     | Recordings (LiveKit egress), customer webhooks with signing + DLQ  |
+| 5     | `sdk-js`, `sdk-react`, hosted iframe embed, public docs            |
+| 6     | Analytics rollup workers, dashboard charts, event explorer         |
+| 7     | Helm chart, RLS hardening, SSO, self-hosted enterprise installer   |
 
 See [`docs/architecture/`](docs/architecture/) for the full technical architecture.
 

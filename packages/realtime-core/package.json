@@ -1,0 +1,28 @@
+{
+  "name": "@aurora/realtime-core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./presence": "./src/presence.ts",
+    "./throttle": "./src/throttle.ts",
+    "./batcher": "./src/batcher.ts",
+    "./connection-limit": "./src/connection-limit.ts",
+    "./ws-auth": "./src/ws-auth.ts"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "clean": "rm -rf dist .turbo"
+  },
+  "dependencies": {
+    "@aurora/auth-core": "workspace:*",
+    "@aurora/shared": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^20.16.10",
+    "typescript": "^5.6.3"
+  }
+}

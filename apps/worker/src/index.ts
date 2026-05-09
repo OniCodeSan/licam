@@ -1,26 +1,36 @@
 /**
- * Worker process — Phase 0 placeholder.
- * BullMQ workers and Redis-Streams consumers register here in Phase 4+.
- * For now: validates env, opens shared DB/Redis connections, idles cleanly.
+ * Worker process — Phase 0.5 scaffold.
+ *
+ * Validates env, opens DB+Redis, prepares the metrics sink, idles cleanly.
+ * Real BullMQ + Redis-Streams consumers register here in Phase 4+ via:
+ *
+ *   if (queues.includes('webhooks')) registerWebhookWorker({ db, redis, metrics });
  */
-import { Redis } from 'ioredis';
-import { sql as dsql } from 'drizzle-orm';
 import { createDb } from '@aurora/db';
 import { createLogger, loadEnv } from '@aurora/shared';
+import { sql as dsql } from 'drizzle-orm';
+import { Redis } from 'ioredis';
+import { LoggingMetricsSink, QueueMetrics } from './metrics.js';
 
 const env = loadEnv();
 const log = createLogger({ service: 'aurora-worker', level: env.LOG_LEVEL });
-const queues = env.WORKER_QUEUES.split(',').map((q) => q.trim()).filter(Boolean);
+const queues = env.WORKER_QUEUES.split(',')
+  .map((q) => q.trim())
+  .filter(Boolean);
 
 log.info({ queues }, 'starting worker');
 
 const { db, sql } = createDb(env.DATABASE_URL, { max: 5 });
 const redis = new Redis(env.REDIS_URL, { maxRetriesPerRequest: null, lazyConnect: false });
+const metrics = new QueueMetrics(new LoggingMetricsSink(log));
 
-// Sanity check: prove DB and Redis are reachable, then idle.
 async function preflight() {
   await db.execute(dsql`select 1`);
   await redis.ping();
+  log.info(
+    { availableSinkKinds: ['enqueued', 'processed', 'failed', 'retried', 'dead_lettered'] },
+    'metrics sink ready',
+  );
   log.info('worker ready (idle — no queues registered yet)');
 }
 
@@ -30,7 +40,7 @@ void preflight().catch((err) => {
 });
 
 const heartbeat = setInterval(() => {
-  log.debug('heartbeat');
+  log.debug({ snapshot: metrics.snapshot() }, 'heartbeat');
 }, 60_000);
 
 async function shutdown(signal: string) {

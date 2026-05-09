@@ -5,6 +5,7 @@ export default defineConfig({
     name: '@aurora/shared',
     environment: 'node',
     include: ['src/**/*.test.ts'],
+    exclude: ['**/._*', '**/node_modules/**', '**/dist/**'],
     coverage: { provider: 'v8', reporter: ['text', 'lcov'] },
   },
 });

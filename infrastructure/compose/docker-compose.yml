@@ -23,6 +23,7 @@ services:
   postgres:
     image: postgres:16-alpine
     container_name: aurora-postgres
+    restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
@@ -37,11 +38,13 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+      start_period: 10s
     networks: [aurora]
 
   redis:
     image: redis:7-alpine
     container_name: aurora-redis
+    restart: unless-stopped
     command: ["redis-server", "/usr/local/etc/redis/redis.conf"]
     volumes:
       - redisdata:/data
@@ -53,6 +56,7 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+      start_period: 5s
     networks: [aurora]
 
   minio:
@@ -121,6 +125,7 @@ services:
       dockerfile: infrastructure/docker/api.Dockerfile
       target: prod
     container_name: aurora-api
+    restart: unless-stopped
     environment:
       <<: *app-env
       API_PORT: ${API_PORT:-3000}
@@ -133,11 +138,14 @@ services:
         condition: service_healthy
       livekit:
         condition: service_started
+      minio-init:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:3000/healthz"]
       interval: 10s
       timeout: 3s
       retries: 12
+      start_period: 20s
     networks: [aurora]
 
   worker:
@@ -147,6 +155,7 @@ services:
       dockerfile: infrastructure/docker/worker.Dockerfile
       target: prod
     container_name: aurora-worker
+    restart: unless-stopped
     environment:
       <<: *app-env
       WORKER_QUEUES: ${WORKER_QUEUES:-recordings,webhooks,analytics,moderation}
@@ -155,6 +164,14 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "node -e 'process.exit(0)'"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
     networks: [aurora]
 
   dashboard:

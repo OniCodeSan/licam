@@ -2,13 +2,27 @@
 
 Aurora Realtime is a multi-tenant, event-driven control plane that wraps LiveKit (media) and provides everything around it: identity, permissions, lifecycle, chat, moderation, recordings, analytics, billing hooks, and SDKs.
 
+## Index
+
+| #   | Doc                                              | Topic                                      |
+| --- | ------------------------------------------------ | ------------------------------------------ |
+| 00  | this file                                        | High-level overview                        |
+| 01  | [event-lifecycle](01-event-lifecycle.md)         | Event envelope, versioning, idempotency    |
+| 02  | [websocket-lifecycle](02-websocket-lifecycle.md) | Connect, fan-out, throttling, replay       |
+| 03  | [room-state-machine](03-room-state-machine.md)   | Status transitions, concurrency            |
+| 04  | [queue-topology](04-queue-topology.md)           | Streams + BullMQ, DLQ, metrics             |
+| 05  | [presence-lifecycle](05-presence-lifecycle.md)   | Redis-only heartbeats, sweep, multi-device |
+| 06  | [auth-token-flows](06-auth-token-flows.md)       | session/api/embed JWTs, scopes, replay     |
+| 07  | [docker-topology](07-docker-topology.md)         | Local stack, healthchecks, hot reload      |
+| 08  | [failure-modes](08-failure-modes.md)             | Cross-system failure analysis              |
+
 ## Three planes
 
-| Plane             | Responsibility                                              | Scaling axis              |
-| ----------------- | ----------------------------------------------------------- | ------------------------- |
-| **Control plane** (`apps/api`)   | REST, auth, room lifecycle, token mint, billing hooks    | Requests/sec              |
-| **Realtime plane** (`apps/api` Socket.IO + LiveKit) | Chat, presence, reactions, signaling   | Concurrent connections    |
-| **Data plane** (`apps/worker` + Postgres + S3)      | Recording processing, projections, webhooks, analytics | Job throughput            |
+| Plane                                               | Responsibility                                         | Scaling axis           |
+| --------------------------------------------------- | ------------------------------------------------------ | ---------------------- |
+| **Control plane** (`apps/api`)                      | REST, auth, room lifecycle, token mint, billing hooks  | Requests/sec           |
+| **Realtime plane** (`apps/api` Socket.IO + LiveKit) | Chat, presence, reactions, signaling                   | Concurrent connections |
+| **Data plane** (`apps/worker` + Postgres + S3)      | Recording processing, projections, webhooks, analytics | Job throughput         |
 
 Same codebase ships as SaaS, hybrid, or self-hosted — each plane is a Docker service that can be co-located or split.
 
@@ -33,16 +47,18 @@ LiveKit handles **all** media (SFU, adaptive bitrate, recording, TURN/STUN, simu
 
 ## Auth model
 
-- **Dashboard users**: JWT session tokens (12h), refresh-rotated.
-- **Backend integrations**: API keys (`ak_live_...`), argon2id-hashed, prefix-displayed.
-- **Browser SDK**: publishable key (`pk_live_...`) → backend mints short-lived (≤5 min) embed tokens scoped to one room + identity.
+- **Dashboard users**: JWT session tokens (12h, audience `aurora-dashboard`), refresh-rotated.
+- **Backend integrations**: API keys (`ak_live_…`), argon2id-hashed, prefix-displayed.
+- **Browser SDK**: publishable key (`pk_live_…`) → backend mints short-lived (≤5 min) embed tokens scoped to one room + identity.
+
+Details: [06-auth-token-flows](06-auth-token-flows.md).
 
 ## Database design
 
 Two schemas:
 
-- `core` — mutable OLTP (workspaces, users, projects, api_keys, rooms, …).
-- `events` — append-only `event_log` partitioned by month.
+- `core` — mutable OLTP (workspaces, users, projects, api_keys, rooms, live_sessions, live_participants, chat_messages, reactions, moderation_events, recordings, webhook_endpoints).
+- `events` — append-only `event_log`, versioned, partitioned by month (partition DDL added when volume warrants).
 
 Drizzle ORM owns all DDL via migrations in [`packages/db/drizzle/`](../../packages/db/drizzle/).
 
