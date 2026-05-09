@@ -1,0 +1,26 @@
+# Aurora Realtime — LiveKit dev config.
+# Production deployments override via env / a separate config bundle.
+port: 7880
+
+rtc:
+  tcp_port: 7881
+  udp_port: 7882
+  use_external_ip: false
+  # Local dev: fixed port, single node. Real deployments use port range + STUN/TURN.
+
+# Dev keys — MUST match LIVEKIT_API_KEY / LIVEKIT_API_SECRET in .env.
+# Rotate before any non-local deployment.
+keys:
+  devkey: secret_secret_secret_secret_secret_
+
+redis:
+  address: redis:6379
+
+logging:
+  level: info
+  json: false
+
+webhook:
+  api_key: devkey
+  urls:
+    - http://api:3000/v1/livekit/webhook

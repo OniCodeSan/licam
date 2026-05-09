@@ -1,0 +1,29 @@
+node_modules
+dist
+build
+.turbo
+coverage
+
+# env (commit only .example files)
+.env
+.env.local
+.env.*.local
+
+# logs
+*.log
+pids
+*.pid
+
+# macOS / IDE noise
+.DS_Store
+._*
+.vscode/*
+!.vscode/extensions.json
+.idea
+
+# Local agent / tooling state — not part of the repo
+.agent/
+.ralphy/
+
+# Drizzle introspection cache
+drizzle/.snapshot.json
