@@ -44,7 +44,7 @@ export default tseslint.config(
       ],
       '@typescript-eslint/no-misused-promises': [
         'error',
-        { checksVoidReturn: { arguments: false } },
+        { checksVoidReturn: { arguments: false, variables: false } },
       ],
       '@typescript-eslint/no-explicit-any': 'warn',
       // Allow async functions that satisfy a Promise-returning interface

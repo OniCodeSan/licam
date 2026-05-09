@@ -7,6 +7,13 @@ Aurora Realtime is the control plane around LiveKit (media), Postgres (state), R
 
 ---
 
+## Quickstart (Phase 1)
+
+> Full end-to-end room join flow ships in Phase 1. The runbook is in
+> [docs/architecture/09-room-join-flow.md](docs/architecture/09-room-join-flow.md).
+> Open the viewer test page at <http://localhost:5174> with the join-token
+> response baked into the URL params.
+
 ## Quickstart (Phase 0)
 
 Requirements: Docker Desktop ≥ 4.22 (macOS) or Docker Engine ≥ 24 (Linux/WSL2). Nothing else needs to be installed on the host — no Node, no Postgres, no Redis.

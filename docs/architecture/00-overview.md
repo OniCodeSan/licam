@@ -15,6 +15,8 @@ Aurora Realtime is a multi-tenant, event-driven control plane that wraps LiveKit
 | 06  | [auth-token-flows](06-auth-token-flows.md)       | session/api/embed JWTs, scopes, replay     |
 | 07  | [docker-topology](07-docker-topology.md)         | Local stack, healthchecks, hot reload      |
 | 08  | [failure-modes](08-failure-modes.md)             | Cross-system failure analysis              |
+| 09  | [room-join-flow](09-room-join-flow.md)           | End-to-end Phase 1 join flow + runbook     |
+| 10  | [edge-cases](10-edge-cases.md)                   | Edge cases discovered during Phase 1       |
 
 ## Three planes
 

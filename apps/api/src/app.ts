@@ -1,13 +1,19 @@
 /**
  * Fastify app factory. Pure-function so tests can build instances easily.
+ *
+ * Note: Socket.IO is NOT mounted here. The HTTP server is created in
+ * `server.ts`; the gateway attaches to it after Fastify is ready.
  */
 import { randomUUID } from 'node:crypto';
-import { createDb, type DbClient } from '@aurora/db';
+import { createDb, PostgresEventStore, type DbClient } from '@aurora/db';
 import {
-  RedisIdempotencyStore,
   createLogger,
+  RedisIdempotencyStore,
+  RedisStreamsEventBus,
   serializeError,
   type Env,
+  type EventBus,
+  type EventStore,
   type IdempotencyStore,
 } from '@aurora/shared';
 import cors from '@fastify/cors';
@@ -21,8 +27,14 @@ import {
   type ZodTypeProvider,
 } from 'fastify-type-provider-zod';
 import { Redis } from 'ioredis';
+import { apiKeysRoutes } from './modules/api-keys/routes.js';
 import { authRoutes } from './modules/auth/routes.js';
 import { healthRoutes } from './modules/health/routes.js';
+import { liveRoutes } from './modules/live/routes.js';
+import { projectsRoutes } from './modules/projects/routes.js';
+import { roomsRoutes } from './modules/rooms/routes.js';
+import { authApiKeyPlugin } from './plugins/auth-apikey.js';
+import { authSessionPlugin } from './plugins/auth-session.js';
 import { correlationPlugin } from './plugins/correlation.js';
 import { openapiPlugin } from './plugins/openapi.js';
 import { roomAccessPlugin } from './plugins/room-access.js';
@@ -34,6 +46,8 @@ declare module 'fastify' {
     redis: Redis;
     env: Env;
     idempotency: IdempotencyStore;
+    eventBus: EventBus;
+    eventStore: EventStore;
   }
 }
 
@@ -57,11 +71,15 @@ export async function buildApp(env: Env) {
   const { db, sql } = createDb(env.DATABASE_URL);
   const redis = new Redis(env.REDIS_URL, { lazyConnect: false, maxRetriesPerRequest: null });
   const idempotency: IdempotencyStore = new RedisIdempotencyStore(redis);
+  const eventBus: EventBus = new RedisStreamsEventBus(redis);
+  const eventStore: EventStore = new PostgresEventStore(db);
 
   app.decorate('db', db);
   app.decorate('redis', redis);
   app.decorate('env', env);
   app.decorate('idempotency', idempotency);
+  app.decorate('eventBus', eventBus);
+  app.decorate('eventStore', eventStore);
 
   app.addHook('onClose', async () => {
     await Promise.allSettled([sql.end({ timeout: 5 }), redis.quit()]);
@@ -77,8 +95,6 @@ export async function buildApp(env: Env) {
     credentials: true,
   });
 
-  // JWT verification enforces the issuer; per-class audience checks are done
-  // in the route handlers (session vs api vs embed).
   await app.register(jwt, {
     secret: env.JWT_SECRET,
     sign: { iss: 'aurora-realtime' },
@@ -96,6 +112,8 @@ export async function buildApp(env: Env) {
 
   await app.register(scopesPlugin);
   await app.register(roomAccessPlugin);
+  await app.register(authSessionPlugin);
+  await app.register(authApiKeyPlugin);
 
   // ---------- Error normalisation ----------
   app.setErrorHandler((err, req, reply) => {
@@ -121,6 +139,10 @@ export async function buildApp(env: Env) {
   // ---------- Routes ----------
   await app.register(healthRoutes);
   await app.register(authRoutes, { prefix: '/v1/auth' });
+  await app.register(projectsRoutes, { prefix: '/v1/projects' });
+  await app.register(apiKeysRoutes, { prefix: '/v1/projects' });
+  await app.register(roomsRoutes, { prefix: '/v1/rooms' });
+  await app.register(liveRoutes, { prefix: '/v1/rooms' });
 
   return app;
 }
