@@ -20,6 +20,10 @@ Aurora Realtime is a multi-tenant, event-driven control plane that wraps LiveKit
 | 11  | [stability-and-chaos](11-stability-and-chaos.md)       | Failure modes, races, observability surface  |
 | 12  | [cross-node-readiness](12-cross-node-readiness.md)     | Multi-replica checklist + follow-ups         |
 | 13  | [interactions-and-media](13-interactions-and-media.md) | Chat / reactions / moderation / media bridge |
+| 14  | [recording-lifecycle](14-recording-lifecycle.md)       | Recording state machine + LiveKit egress     |
+| 15  | [webhook-guarantees](15-webhook-guarantees.md)         | Customer-facing webhook delivery contract    |
+| 16  | [admin-and-recovery](16-admin-and-recovery.md)         | Operator console + recovery guarantees       |
+| 17  | [customer-event-model](17-customer-event-model.md)     | Stable wire contract for external consumers  |
 
 ## Three planes
 

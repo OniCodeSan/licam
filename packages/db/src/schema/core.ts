@@ -277,6 +277,9 @@ export const moderationEvents = core.table(
 );
 
 // ---------- Recordings ----------
+// `client_egress_id` is the SDK-side dedup key (caller-supplied or generated).
+// Two requests with the same value collapse to one row — important because
+// LiveKit egress start is not free and double-starts cause duplicate files.
 export const recordings = core.table(
   'recordings',
   {
@@ -286,16 +289,62 @@ export const recordings = core.table(
     sessionId: uuid('session_id')
       .notNull()
       .references(() => liveSessions.id, { onDelete: 'cascade' }),
+    clientEgressId: text('client_egress_id'),
     status: text('status').notNull().default('queued'), // 'queued' | 'processing' | 'ready' | 'failed'
     storageUrl: text('storage_url'),
     durationMs: bigint('duration_ms', { mode: 'number' }),
     sizeBytes: bigint('size_bytes', { mode: 'number' }),
     egressId: text('egress_id'),
+    failureReason: text('failure_reason'),
+    metadata: jsonb('metadata')
+      .notNull()
+      .default(sql`'{}'::jsonb`),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     readyAt: timestamp('ready_at', { withTimezone: true }),
   },
   (t) => ({
     sessionIdx: index('recordings_session_idx').on(t.sessionId),
+    egressIdIdx: uniqueIndex('recordings_egress_id_idx')
+      .on(t.egressId)
+      .where(sql`${t.egressId} IS NOT NULL`),
+    clientEgressIdIdx: uniqueIndex('recordings_client_egress_id_idx')
+      .on(t.sessionId, t.clientEgressId)
+      .where(sql`${t.clientEgressId} IS NOT NULL`),
+  }),
+);
+
+// ---------- Webhook deliveries ----------
+// One row per (endpoint, event). Updated as attempts accumulate. The unique
+// constraint enforces "this endpoint sees this event at most once" semantics
+// even when multiple workers race on the same fanout job.
+export const webhookDeliveries = core.table(
+  'webhook_deliveries',
+  {
+    id: uuid('id')
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    endpointId: uuid('endpoint_id').notNull(),
+    eventId: uuid('event_id').notNull(),
+    eventType: text('event_type').notNull(),
+    attempts: integer('attempts').notNull().default(0),
+    status: text('status').notNull().default('pending'), // 'pending' | 'success' | 'failed' | 'dlq'
+    httpStatus: integer('http_status'),
+    responseBody: text('response_body'),
+    error: text('error'),
+    nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true }),
+    deliveredAt: timestamp('delivered_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    endpointEventUnique: uniqueIndex('webhook_deliveries_endpoint_event_idx').on(
+      t.endpointId,
+      t.eventId,
+    ),
+    nextAttemptIdx: index('webhook_deliveries_next_attempt_idx')
+      .on(t.nextAttemptAt)
+      .where(sql`${t.status} = 'pending'`),
+    statusIdx: index('webhook_deliveries_status_idx').on(t.status),
   }),
 );
 

@@ -37,6 +37,8 @@ export interface ReaperOptions {
   presenceTtlSeconds: number;
   /** Don't touch participants younger than this (gives a join the chance to finish). */
   participantStaleSeconds: number;
+  /** Recording rows in queued/processing older than this get marked failed. */
+  recordingStaleSeconds: number;
   /** Optional cap on rows touched per pass. Prevents long DB transactions. */
   maxBatch: number;
 }
@@ -44,6 +46,7 @@ export interface ReaperOptions {
 export const DEFAULT_REAPER_OPTIONS: ReaperOptions = {
   presenceTtlSeconds: 60,
   participantStaleSeconds: 90,
+  recordingStaleSeconds: 2 * 60 * 60, // 2 hours
   maxBatch: 500,
 };
 
@@ -51,6 +54,7 @@ export interface ReaperRunResult {
   staleConnections: number;
   orphansClosed: number;
   sessionsEnded: number;
+  recordingsFailed: number;
 }
 
 export interface ReaperDeps {
@@ -71,7 +75,12 @@ export async function runReaperOnce(
   opts: ReaperOptions = DEFAULT_REAPER_OPTIONS,
 ): Promise<ReaperRunResult> {
   const log = deps.logger.child({ component: 'reaper' });
-  const result: ReaperRunResult = { staleConnections: 0, orphansClosed: 0, sessionsEnded: 0 };
+  const result: ReaperRunResult = {
+    staleConnections: 0,
+    orphansClosed: 0,
+    sessionsEnded: 0,
+    recordingsFailed: 0,
+  };
 
   // ---- 1. Stale presence sweep ----
   const presenceKeys = await deps.redis.keys(`${PRESENCE_KEY_PREFIX}*`);
@@ -214,6 +223,68 @@ export async function runReaperOnce(
     metrics.reaperSessionsClosedTotal.inc();
     metrics.sessionEndedTotal.inc({ reason: 'reaper' });
     log.info({ sessionId: row.id, durationMs, eventId }, 'reaper.session_ended');
+  }
+
+  // ---- 4. Stale recordings (queued/processing too long) ----
+  // Recording rows that never got their terminal egress webhook get marked
+  // failed after `recordingStaleSeconds`. The application can later replay
+  // the egress via the admin API if needed.
+  const recCutoff = new Date(Date.now() - opts.recordingStaleSeconds * 1000);
+  const staleRecordings = await deps.db
+    .select({
+      id: schema.recordings.id,
+      sessionId: schema.recordings.sessionId,
+      roomId: schema.liveSessions.roomId,
+      projectId: schema.rooms.projectId,
+      egressId: schema.recordings.egressId,
+      status: schema.recordings.status,
+    })
+    .from(schema.recordings)
+    .innerJoin(schema.liveSessions, eq(schema.liveSessions.id, schema.recordings.sessionId))
+    .innerJoin(schema.rooms, eq(schema.rooms.id, schema.liveSessions.roomId))
+    .where(
+      and(
+        sql`${schema.recordings.status} IN ('queued','processing')`,
+        lt(schema.recordings.createdAt, recCutoff),
+      ),
+    )
+    .limit(opts.maxBatch);
+
+  for (const r of staleRecordings) {
+    const updated = await deps.db
+      .update(schema.recordings)
+      .set({
+        status: 'failed',
+        failureReason: `reaper_stale_${r.status}`,
+        readyAt: new Date(),
+      })
+      .where(
+        and(
+          eq(schema.recordings.id, r.id),
+          sql`${schema.recordings.status} IN ('queued','processing')`,
+        ),
+      )
+      .returning({ id: schema.recordings.id });
+    if (updated.length === 0) continue;
+
+    const eventId = stableUuid(['recording-failed', r.id, 'reaper']);
+    const event = buildEvent({
+      type: 'recording.failed',
+      version: 1,
+      projectId: r.projectId,
+      roomId: r.roomId,
+      actorId: deps.actorId ?? 'reaper',
+      eventId,
+      payload: {
+        sessionId: r.sessionId,
+        egressId: r.egressId ?? 'unknown',
+        error: `reaper_stale_${r.status}`,
+      },
+    });
+    const newly = await deps.eventStore.persist(event);
+    if (newly) await deps.eventBus.publish(event);
+    result.recordingsFailed += 1;
+    log.info({ recordingId: r.id, eventId }, 'reaper.recording_failed');
   }
 
   return result;

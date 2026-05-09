@@ -23,6 +23,8 @@ export async function runScenario(ctx: ScenarioContext): Promise<void> {
       return fanout(ctx);
     case 'mixed':
       return mixed(ctx);
+    case 'endurance':
+      return endurance(ctx);
   }
 }
 
@@ -110,6 +112,48 @@ async function mixed(ctx: ScenarioContext): Promise<void> {
     ),
   ]);
 
+  for (const c of ctx.pool) c.destroy();
+}
+
+/**
+ * Long-running endurance scenario. Connect once, idle with heartbeats, but
+ * sprinkle in a periodic 1-in-N random reconnect to simulate real client
+ * churn over multi-hour sessions. Periodically logs RSS so the operator can
+ * spot memory leaks.
+ */
+async function endurance(ctx: ScenarioContext): Promise<void> {
+  await rampUpConnect(ctx);
+  ctx.log('endurance: pool connected; entering soak loop');
+
+  const stop = Date.now() + ctx.cfg.durationSeconds * 1000;
+  const reconnectChance = 0.02; // ~2% per minute
+  const reconnectIntervalMs = 60_000;
+
+  // Memory profile every 5 minutes.
+  const memTimer = setInterval(() => {
+    const mem = process.memoryUsage();
+    ctx.log(
+      `endurance: rss=${(mem.rss / 1024 / 1024).toFixed(1)}MB heapUsed=${(mem.heapUsed / 1024 / 1024).toFixed(1)}MB`,
+    );
+  }, 5 * 60_000);
+
+  try {
+    while (Date.now() < stop) {
+      await sleep(reconnectIntervalMs);
+      // Walk the pool and bounce random clients.
+      for (const client of ctx.pool) {
+        if (Math.random() < reconnectChance && client.isConnected()) {
+          client.disconnect();
+          await sleep(50 + Math.random() * 200);
+          await client.connectOnce().catch(() => {
+            /* counters cover this */
+          });
+        }
+      }
+    }
+  } finally {
+    clearInterval(memTimer);
+  }
   for (const c of ctx.pool) c.destroy();
 }
 

@@ -4,7 +4,7 @@
  */
 import { parseArgs } from 'node:util';
 
-export type Scenario = 'steady' | 'storm' | 'fanout' | 'mixed';
+export type Scenario = 'steady' | 'storm' | 'fanout' | 'mixed' | 'endurance';
 
 export interface LoadtestConfig {
   scenario: Scenario;

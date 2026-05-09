@@ -5,7 +5,9 @@
  * `server.ts`; the gateway attaches to it after Fastify is ready.
  */
 import { randomUUID } from 'node:crypto';
-import { createDb, PostgresEventStore, type DbClient } from '@aurora/db';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createDb, PostgresEventStore, schema, type DbClient } from '@aurora/db';
 import {
   createLogger,
   RedisIdempotencyStore,
@@ -20,6 +22,8 @@ import cors from '@fastify/cors';
 import jwt from '@fastify/jwt';
 import rateLimit from '@fastify/rate-limit';
 import sensible from '@fastify/sensible';
+import staticPlugin from '@fastify/static';
+import { eq } from 'drizzle-orm';
 import Fastify from 'fastify';
 import {
   serializerCompiler,
@@ -27,13 +31,21 @@ import {
   type ZodTypeProvider,
 } from 'fastify-type-provider-zod';
 import { Redis } from 'ioredis';
+import { EgressClient } from 'livekit-server-sdk';
+import { adminRoutes } from './modules/admin/routes.js';
 import { apiKeysRoutes } from './modules/api-keys/routes.js';
 import { authRoutes } from './modules/auth/routes.js';
 import { healthRoutes } from './modules/health/routes.js';
 import { liveRoutes } from './modules/live/routes.js';
 import { metricsRoutes } from './modules/metrics/routes.js';
 import { projectsRoutes } from './modules/projects/routes.js';
+import { buildLivekitWebhookRoutes } from './modules/recordings/livekit-webhook.js';
+import { recordingsRoutes } from './modules/recordings/routes.js';
+import { RecordingService } from './modules/recordings/service.js';
+import { S3StorageDriver, type StorageDriver } from './modules/recordings/storage.js';
 import { roomsRoutes } from './modules/rooms/routes.js';
+import { webhooksRoutes } from './modules/webhooks/routes.js';
+import { adminAuthPlugin } from './modules/admin/auth.js';
 import { authApiKeyPlugin } from './plugins/auth-apikey.js';
 import { authSessionPlugin } from './plugins/auth-session.js';
 import { correlationPlugin } from './plugins/correlation.js';
@@ -49,6 +61,8 @@ declare module 'fastify' {
     idempotency: IdempotencyStore;
     eventBus: EventBus;
     eventStore: EventStore;
+    storage: StorageDriver;
+    recordingService: RecordingService;
   }
 }
 
@@ -68,12 +82,50 @@ export async function buildApp(env: Env) {
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
 
-  // ---------- DB + Redis lifecycle ----------
+  // ---------- DB + Redis + storage + LK clients ----------
   const { db, sql } = createDb(env.DATABASE_URL);
   const redis = new Redis(env.REDIS_URL, { lazyConnect: false, maxRetriesPerRequest: null });
   const idempotency: IdempotencyStore = new RedisIdempotencyStore(redis);
   const eventBus: EventBus = new RedisStreamsEventBus(redis);
   const eventStore: EventStore = new PostgresEventStore(db);
+  const storage: StorageDriver = new S3StorageDriver({
+    endpoint: env.S3_ENDPOINT,
+    region: env.S3_REGION,
+    accessKey: env.S3_ACCESS_KEY,
+    secretKey: env.S3_SECRET_KEY,
+    bucket: env.S3_BUCKET,
+    forcePathStyle: true,
+  });
+  const egressClient = new EgressClient(
+    env.LIVEKIT_URL,
+    env.LIVEKIT_API_KEY,
+    env.LIVEKIT_API_SECRET,
+  );
+
+  const recordingService = new RecordingService({
+    db,
+    eventBus,
+    eventStore,
+    egress: egressClient,
+    bucket: env.S3_BUCKET,
+    bucketRegion: env.S3_REGION,
+    bucketEndpoint: env.S3_ENDPOINT,
+    bucketAccessKey: env.S3_ACCESS_KEY,
+    bucketSecret: env.S3_SECRET_KEY,
+    livekitRoomFor: async (sessionId) => {
+      const [row] = await db
+        .select({
+          livekitRoom: schema.liveSessions.livekitRoom,
+          roomId: schema.liveSessions.roomId,
+          projectId: schema.rooms.projectId,
+        })
+        .from(schema.liveSessions)
+        .innerJoin(schema.rooms, eq(schema.rooms.id, schema.liveSessions.roomId))
+        .where(eq(schema.liveSessions.id, sessionId))
+        .limit(1);
+      return row ?? null;
+    },
+  });
 
   app.decorate('db', db);
   app.decorate('redis', redis);
@@ -81,6 +133,8 @@ export async function buildApp(env: Env) {
   app.decorate('idempotency', idempotency);
   app.decorate('eventBus', eventBus);
   app.decorate('eventStore', eventStore);
+  app.decorate('storage', storage);
+  app.decorate('recordingService', recordingService);
 
   app.addHook('onClose', async () => {
     await Promise.allSettled([sql.end({ timeout: 5 }), redis.quit()]);
@@ -115,6 +169,16 @@ export async function buildApp(env: Env) {
   await app.register(roomAccessPlugin);
   await app.register(authSessionPlugin);
   await app.register(authApiKeyPlugin);
+  await app.register(adminAuthPlugin);
+
+  // Static operator console (served from this same Fastify instance).
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  await app.register(staticPlugin, {
+    root: path.resolve(here, '..', 'static'),
+    prefix: '/admin/',
+    decorateReply: false,
+    index: ['index.html'],
+  });
 
   // ---------- Error normalisation ----------
   app.setErrorHandler((err, req, reply) => {
@@ -143,8 +207,20 @@ export async function buildApp(env: Env) {
   await app.register(authRoutes, { prefix: '/v1/auth' });
   await app.register(projectsRoutes, { prefix: '/v1/projects' });
   await app.register(apiKeysRoutes, { prefix: '/v1/projects' });
+  await app.register(webhooksRoutes, { prefix: '/v1/projects' });
   await app.register(roomsRoutes, { prefix: '/v1/rooms' });
   await app.register(liveRoutes, { prefix: '/v1/rooms' });
+  await app.register(recordingsRoutes, { prefix: '/v1/recordings' });
+  await app.register(adminRoutes, { prefix: '/v1/admin' });
+  await app.register(
+    buildLivekitWebhookRoutes({
+      apiKey: env.LIVEKIT_API_KEY,
+      apiSecret: env.LIVEKIT_API_SECRET,
+      recordings: recordingService,
+      idempotency,
+    }),
+    { prefix: '/v1' },
+  );
 
   return app;
 }

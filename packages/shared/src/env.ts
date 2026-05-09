@@ -26,7 +26,18 @@ export const envSchema = z.object({
   API_PORT: z.coerce.number().int().positive().default(3000),
   JWT_SECRET: z.string().min(16, 'JWT_SECRET must be at least 16 chars'),
 
-  WORKER_QUEUES: z.string().default('recordings,webhooks,analytics,moderation'),
+  /**
+   * Operator-console shared key. Disable admin endpoints by leaving this
+   * unset; otherwise must be at least 32 chars. NEVER expose externally —
+   * gate at the LB / VPC.
+   */
+  ADMIN_API_KEY: z
+    .string()
+    .min(32, 'ADMIN_API_KEY must be at least 32 chars')
+    .optional()
+    .or(z.literal('').transform(() => undefined)),
+
+  WORKER_QUEUES: z.string().default('recordings,webhooks,analytics,moderation,reaper'),
 });
 
 export type Env = z.infer<typeof envSchema>;

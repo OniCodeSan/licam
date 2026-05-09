@@ -1,11 +1,11 @@
 /**
- * Worker process — Phase 1.5.
+ * Worker process — Phase 3.
  *
- * Phase 0.5 was a scaffold. We now register the abandoned-session reaper
- * which runs once on startup and on a fixed cadence thereafter. BullMQ
- * webhook / analytics workers land in later phases via the same pattern:
+ * Registers (depending on WORKER_QUEUES env):
+ *   - reaper                 → orphan participants + stale sessions + recordings
+ *   - webhooks               → event-fanout consumer + webhook-delivery worker
  *
- *   if (queues.includes('webhooks')) registerWebhookWorker({ db, redis, metrics });
+ * Future: recordings / analytics / moderation queues.
  */
 import { createDb, PostgresEventStore } from '@aurora/db';
 import { PresenceRegistry } from '@aurora/realtime-core';
@@ -15,10 +15,14 @@ import {
   metrics as auroraMetrics,
   RedisStreamsEventBus,
 } from '@aurora/shared';
+import { Queue } from 'bullmq';
 import { sql as dsql } from 'drizzle-orm';
 import { Redis } from 'ioredis';
 import { LoggingMetricsSink, QueueMetrics } from './metrics.js';
 import { DEFAULT_REAPER_OPTIONS, runReaperOnce } from './reaper.js';
+import { EventFanoutConsumer } from './workers/event-fanout.js';
+import { WEBHOOK_QUEUE_NAME } from './workers/event-fanout.js';
+import { WebhookDeliveryWorker } from './workers/webhook-delivery.js';
 
 const env = loadEnv();
 const log = createLogger({ service: 'aurora-worker', level: env.LOG_LEVEL });
@@ -28,7 +32,7 @@ const queues = env.WORKER_QUEUES.split(',')
 
 log.info({ queues }, 'starting worker');
 
-const { db, sql } = createDb(env.DATABASE_URL, { max: 5 });
+const { db, sql } = createDb(env.DATABASE_URL, { max: 8 });
 const redis = new Redis(env.REDIS_URL, { maxRetriesPerRequest: null, lazyConnect: false });
 const queueMetrics = new QueueMetrics(new LoggingMetricsSink(log));
 const eventBus = new RedisStreamsEventBus(redis);
@@ -37,12 +41,16 @@ const presence = new PresenceRegistry(redis, {
   ttlSeconds: DEFAULT_REAPER_OPTIONS.presenceTtlSeconds,
 });
 
-const REAPER_INTERVAL_MS = 60_000;
 let reaperTimer: NodeJS.Timeout | null = null;
 let reaperInFlight = false;
+const REAPER_INTERVAL_MS = 60_000;
+
+let fanout: EventFanoutConsumer | null = null;
+let deliveryWorker: WebhookDeliveryWorker | null = null;
+let webhookQueue: Queue | null = null;
 
 async function reaperPass() {
-  if (reaperInFlight) return; // overlap guard
+  if (reaperInFlight) return;
   reaperInFlight = true;
   try {
     const result = await runReaperOnce(
@@ -71,6 +79,19 @@ async function preflight() {
   } else {
     log.info('reaper queue not enabled (set WORKER_QUEUES=…,reaper to turn it on)');
   }
+
+  if (queues.includes('webhooks')) {
+    webhookQueue = new Queue(WEBHOOK_QUEUE_NAME, {
+      connection: redis as unknown as never,
+      defaultJobOptions: { attempts: 1, removeOnComplete: 1000, removeOnFail: 1000 },
+    });
+    fanout = new EventFanoutConsumer({ db, redis, queue: webhookQueue, logger: log });
+    await fanout.start();
+    deliveryWorker = new WebhookDeliveryWorker({ db, redis, queue: webhookQueue, logger: log });
+    log.info('webhooks: fanout + delivery worker registered');
+  } else {
+    log.info('webhooks queue not enabled');
+  }
 }
 
 void preflight().catch((err) => {
@@ -86,6 +107,9 @@ async function shutdown(signal: string) {
   log.info({ signal }, 'shutting down');
   clearInterval(heartbeat);
   if (reaperTimer) clearInterval(reaperTimer);
+  fanout?.stop();
+  if (deliveryWorker) await deliveryWorker.close();
+  if (webhookQueue) await webhookQueue.close();
   await Promise.allSettled([sql.end({ timeout: 5 }), redis.quit()]);
   process.exit(0);
 }
