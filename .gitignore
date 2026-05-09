@@ -30,3 +30,7 @@ drizzle/.snapshot.json
 
 # Local demo seed state (refreshed on every `pnpm seed:demo`)
 .demo.json
+
+# TypeScript incremental build info
+*.tsbuildinfo
+**/*.tsbuildinfo
