@@ -1,7 +1,14 @@
 # Aurora Realtime — local dev convenience targets.
 # All compose commands run from the monorepo root so paths resolve cleanly.
 
+# Default to prod-target images (no host bind-mounts). On macOS, layering
+# named volumes over bind-mounts hits a known Docker Desktop quirk that
+# refuses to create the mountpoint. Use `make dev-up` if you need the
+# hot-reload variant.
 COMPOSE := docker compose --project-directory . \
+	-f infrastructure/compose/docker-compose.yml
+
+COMPOSE_DEV := docker compose --project-directory . \
 	-f infrastructure/compose/docker-compose.yml \
 	-f infrastructure/compose/docker-compose.dev.yml
 
@@ -10,7 +17,7 @@ COMPOSE_PROD := docker compose --project-directory . \
 	-f infrastructure/compose/docker-compose.yml \
 	-f infrastructure/compose/docker-compose.prod.yml
 
-.PHONY: help dev up down logs ps build rebuild exec sh psql redis-cli migrate db-generate db-studio clean nuke prod-bootstrap prod-up prod-down prod-logs prod-build demo demo-activity demo-stop
+.PHONY: help dev up down logs ps build rebuild exec sh psql redis-cli migrate db-generate db-studio clean nuke prod-bootstrap prod-up prod-down prod-logs prod-build demo demo-activity demo-stop dev-up dev-down
 
 help:
 	@echo "Aurora Realtime — make targets"
@@ -31,6 +38,9 @@ help:
 	@echo "  make db-studio         launch Drizzle Studio"
 	@echo "  make clean             stop and remove volumes"
 	@echo "  make nuke              clean + prune images"
+	@echo "  --- hot-reload variant ---"
+	@echo "  make dev-up            mount source for live edits (slower on macOS)"
+	@echo "  make dev-down          stop the dev variant"
 	@echo "  --- demo / sandbox ---"
 	@echo "  make demo              seed + open reference apps + show URLs"
 	@echo "  make demo-activity     spin up synthetic viewers (in docker)"
@@ -99,6 +109,14 @@ clean:
 
 nuke: clean
 	docker system prune -f
+
+dev-up:
+	@test -f .env || (echo "Missing .env — copy from .env.example" && exit 1)
+	$(COMPOSE_DEV) up -d
+	@$(COMPOSE_DEV) ps
+
+dev-down:
+	$(COMPOSE_DEV) down
 
 demo:
 	@test -f .demo.json || pnpm seed:demo

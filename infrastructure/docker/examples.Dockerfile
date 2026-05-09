@@ -6,6 +6,9 @@
 
 FROM nginx:alpine
 COPY examples /usr/share/nginx/html
-# Auto-index so visiting the bare host shows the four reference apps.
-RUN sed -i 's/index  index.html index.htm;/index  index.html;\n        autoindex on;/' /etc/nginx/conf.d/default.conf
+# macOS often preserves owner-only permissions through COPY, which makes
+# nginx (running as the `nginx` user) 403 on every static file. Force
+# world-readable + traversable, then turn on autoindex for the landing page.
+RUN chmod -R a+rX /usr/share/nginx/html && \
+    sed -i 's/index  index.html index.htm;/index  index.html;\n        autoindex on;/' /etc/nginx/conf.d/default.conf
 EXPOSE 80

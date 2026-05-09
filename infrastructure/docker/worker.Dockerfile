@@ -15,14 +15,8 @@ RUN pnpm install --filter @aurora/worker... || pnpm install
 
 FROM base AS dev
 
-FROM deps AS builder
-COPY . .
-RUN pnpm --filter @aurora/worker build
-
-FROM base AS prod
+# Run via `tsx src/index.ts` in prod — see api.Dockerfile for rationale.
+FROM deps AS prod
 ENV NODE_ENV=production
-COPY --from=builder /app/node_modules ./node_modules
-COPY --from=builder /app/packages ./packages
-COPY --from=builder /app/apps/worker/dist ./apps/worker/dist
-COPY --from=builder /app/apps/worker/package.json ./apps/worker/
-CMD ["node", "apps/worker/dist/index.js"]
+COPY apps/worker apps/worker
+CMD ["pnpm", "--filter", "@aurora/worker", "exec", "tsx", "src/index.ts"]

@@ -21,19 +21,17 @@ FROM base AS dev
 EXPOSE 3000
 # Source is bind-mounted at runtime; install runs via compose `command`.
 
-# ---------- builder ----------
-FROM deps AS builder
-COPY . .
-RUN pnpm --filter @aurora/api build
-
 # ---------- prod ----------
-FROM base AS prod
+# Run via `tsx src/server.ts` even in prod. Reason: workspace packages
+# (@aurora/shared, @aurora/db, …) export `./src/*.ts` directly so dev tooling
+# resolves symbols without a build step. Plain `node dist/server.js` can't
+# load `.ts` through those exports; rewriting every package's exports map
+# would leak deeply into all of dev, dashboards, tests. tsx adds ~50ms boot
+# and a small RSS bump — acceptable for an internal control plane.
+FROM deps AS prod
 ENV NODE_ENV=production
-COPY --from=builder /app/node_modules ./node_modules
-COPY --from=builder /app/packages ./packages
-COPY --from=builder /app/apps/api/dist ./apps/api/dist
-COPY --from=builder /app/apps/api/package.json ./apps/api/
+COPY apps/api apps/api
 EXPOSE 3000
 HEALTHCHECK --interval=10s --timeout=3s --start-period=15s --retries=6 \
   CMD wget -qO- http://localhost:3000/healthz || exit 1
-CMD ["node", "apps/api/dist/server.js"]
+CMD ["pnpm", "--filter", "@aurora/api", "exec", "tsx", "src/server.ts"]
