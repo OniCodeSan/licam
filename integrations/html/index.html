@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Aurora — Plain HTML embed</title>
+    <style>
+      body {
+        font: 15px/1.5 system-ui;
+        margin: 0;
+        padding: 24px;
+        max-width: 960px;
+        margin-inline: auto;
+      }
+      .frame {
+        width: 100%;
+        aspect-ratio: 16 / 9;
+        border: 1px solid #e5e7eb;
+        border-radius: 8px;
+      }
+      .help {
+        color: #6b7280;
+        font-size: 13px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Aurora — Plain HTML embed</h1>
+    <p class="help">
+      Pass URL params:
+      <code>?apiBase=…&amp;embedOrigin=…&amp;roomId=…&amp;embedToken=…&amp;expiresAtMs=…</code>
+    </p>
+    <iframe id="aurora" class="frame" allow="autoplay; clipboard-read"></iframe>
+    <script>
+      const u = new URLSearchParams(location.search);
+      const apiBase = u.get('apiBase') ?? 'http://localhost:3000';
+      const embedOrigin = u.get('embedOrigin') ?? 'http://localhost:5175';
+      const roomId = u.get('roomId');
+      const embedToken = u.get('embedToken');
+      const expiresAtMs = Number(u.get('expiresAtMs')) || Date.now() + 5 * 60 * 1000;
+      const iframe = document.getElementById('aurora');
+      iframe.src = embedOrigin + '/';
+      iframe.addEventListener(
+        'load',
+        () => {
+          if (!roomId || !embedToken) return;
+          iframe.contentWindow.postMessage(
+            {
+              v: 1,
+              type: 'aurora:configure',
+              payload: { apiBase, roomId, embedToken, expiresAtMs },
+            },
+            embedOrigin,
+          );
+        },
+        { once: true },
+      );
+    </script>
+  </body>
+</html>

@@ -279,6 +279,168 @@ export const adminRoutes: FastifyPluginAsyncZod = async (app) => {
     },
   );
 
+  // ---- GET /v1/admin/rooms/:id/timeline ----
+  app.get(
+    '/rooms/:id/timeline',
+    {
+      preHandler: app.requireAdmin,
+      schema: {
+        tags: ['admin'],
+        summary: 'Chronological event timeline for a room (recent N).',
+        params: z.object({ id: z.string().uuid() }),
+        querystring: z.object({
+          limit: z.coerce.number().int().min(1).max(500).default(100),
+          types: z.string().optional(),
+        }),
+        response: { 200: z.any() },
+      },
+    },
+    async (req) => {
+      const types = req.query.types ? req.query.types.split(',').map((s) => s.trim()) : null;
+      const filterClause = types
+        ? sql`AND e.type = ANY(${sql.raw(`ARRAY[${types.map((t) => `'${t.replace(/'/g, "''")}'`).join(',')}]::text[]`)})`
+        : sql``;
+      const rows = await app.db.execute<{
+        event_id: string;
+        type: string;
+        occurred_at: Date;
+        actor_id: string | null;
+        payload: unknown;
+      }>(sql`
+        select e.event_id, e.type, e.occurred_at, e.actor_id, e.payload
+          from events.event_log e
+         where e.room_id = ${req.params.id}
+           ${filterClause}
+         order by e.occurred_at desc
+         limit ${req.query.limit}
+      `);
+      type Row = {
+        event_id: string;
+        type: string;
+        occurred_at: Date;
+        actor_id: string | null;
+        payload: unknown;
+      };
+      return {
+        roomId: req.params.id,
+        items: (rows as unknown as Row[]).map((r) => ({
+          eventId: r.event_id,
+          type: r.type,
+          occurredAt: r.occurred_at.toISOString(),
+          actorId: r.actor_id,
+          payload: r.payload,
+        })),
+      };
+    },
+  );
+
+  // ---- GET /v1/admin/deliveries ----
+  app.get(
+    '/deliveries',
+    {
+      preHandler: app.requireAdmin,
+      schema: {
+        tags: ['admin'],
+        summary: 'Webhook delivery timeline (filterable by status / endpoint).',
+        querystring: z.object({
+          status: z.enum(['pending', 'success', 'failed', 'dlq']).optional(),
+          endpointId: z.string().uuid().optional(),
+          limit: z.coerce.number().int().min(1).max(500).default(100),
+        }),
+        response: { 200: z.any() },
+      },
+    },
+    async (req) => {
+      const filters = [];
+      if (req.query.status) filters.push(eq(schema.webhookDeliveries.status, req.query.status));
+      if (req.query.endpointId)
+        filters.push(eq(schema.webhookDeliveries.endpointId, req.query.endpointId));
+      const where =
+        filters.length === 1 ? filters[0]! : filters.length > 1 ? and(...filters) : undefined;
+      const rows = await app.db
+        .select()
+        .from(schema.webhookDeliveries)
+        .where(where)
+        .orderBy(desc(schema.webhookDeliveries.updatedAt))
+        .limit(req.query.limit);
+      return { items: rows };
+    },
+  );
+
+  // ---- GET /v1/admin/reconnects/:roomId ----
+  app.get(
+    '/reconnects/:roomId',
+    {
+      preHandler: app.requireAdmin,
+      schema: {
+        tags: ['admin'],
+        summary: 'Reconnect-friendly diagnostic: who joined / left / re-joined.',
+        params: z.object({ roomId: z.string().uuid() }),
+        querystring: z.object({ limit: z.coerce.number().int().min(1).max(500).default(200) }),
+        response: { 200: z.any() },
+      },
+    },
+    async (req) => {
+      // Look at the last N viewer.* events; group by identity to expose
+      // join/leave churn (often the signal of a flaky network).
+      const rows = await app.db.execute<{
+        event_id: string;
+        type: string;
+        occurred_at: Date;
+        payload: { identity?: string; reason?: string; connectionId?: string };
+      }>(sql`
+        select event_id, type, occurred_at, payload
+          from events.event_log
+         where room_id = ${req.params.roomId}
+           and type in ('viewer.joined','viewer.left')
+         order by occurred_at desc
+         limit ${req.query.limit}
+      `);
+
+      type Row = {
+        event_id: string;
+        type: string;
+        occurred_at: Date;
+        payload: { identity?: string; reason?: string; connectionId?: string };
+      };
+      const list = rows as unknown as Row[];
+      const byIdentity = new Map<string, { joined: number; left: number; lastReason?: string }>();
+      for (const r of list) {
+        const id = r.payload?.identity ?? '?';
+        const cur = byIdentity.get(id) ?? { joined: 0, left: 0 };
+        if (r.type === 'viewer.joined') cur.joined += 1;
+        else {
+          cur.left += 1;
+          cur.lastReason = r.payload?.reason ?? cur.lastReason;
+        }
+        byIdentity.set(id, cur);
+      }
+      const summary = Array.from(byIdentity.entries())
+        .map(([identity, agg]) => ({
+          identity,
+          joined: agg.joined,
+          left: agg.left,
+          churn: agg.joined + agg.left,
+          lastReason: agg.lastReason ?? null,
+        }))
+        .sort((a, b) => b.churn - a.churn)
+        .slice(0, 50);
+
+      return {
+        roomId: req.params.roomId,
+        events: list.map((r) => ({
+          eventId: r.event_id,
+          type: r.type,
+          occurredAt: r.occurred_at.toISOString(),
+          identity: r.payload?.identity ?? null,
+          connectionId: r.payload?.connectionId ?? null,
+          reason: r.payload?.reason ?? null,
+        })),
+        summary,
+      };
+    },
+  );
+
   // ---- GET /v1/admin/health ----
   app.get(
     '/health',

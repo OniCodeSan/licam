@@ -16,6 +16,10 @@ export default tseslint.config(
       '**/node_modules/**',
       '**/coverage/**',
       'packages/db/drizzle/**',
+      // Standalone copy-paste starters for customers — they are not part of
+      // the monorepo's tsconfig project graph and depend on packages we
+      // don't install (next, laravel, etc.).
+      'integrations/**',
       // macOS extended-attribute companion files created on some filesystems.
       '**/._*',
     ],

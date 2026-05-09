@@ -22,6 +22,7 @@
 import { io, type Socket } from 'socket.io-client';
 import { debug, registerInstance, setConstructorDebug } from './debug.js';
 import { TypedEmitter } from './emitter.js';
+import { Errors } from './errors.js';
 import { TokenManager } from './token-manager.js';
 import type {
   AuroraEventMap,
@@ -45,6 +46,22 @@ interface PendingChat {
   metadata?: Record<string, unknown>;
   resolve: (result: ChatSendResult) => void;
   reject: (err: Error) => void;
+}
+
+/**
+ * Low-cost diagnostic snapshot. Useful for support tickets ("paste the
+ * output of `room.diagnostics()`") and for the operator console.
+ */
+export interface RoomDiagnostics {
+  roomId: string;
+  state: ConnectionState;
+  reconnectAttempt: number;
+  pendingChats: number;
+  socketId: string | null;
+  tokenExpiresAtMs: number | null;
+  lastErrorCode: string | null;
+  /** Stable across reconnects within a single AuroraRoom instance. */
+  instanceId: string;
 }
 
 export interface ChatSendOptions {
@@ -91,6 +108,8 @@ export class AuroraRoom {
   private serverHeartbeatHint: number | undefined;
   /** Sends that haven't been acked yet. Replayed on reconnect. */
   private readonly pendingChats = new Map<string, PendingChat>();
+  private lastErrorCode: string | null = null;
+  private readonly instanceId: string;
 
   constructor(opts: AuroraRoomOptions) {
     this.roomId = opts.roomId;
@@ -98,6 +117,7 @@ export class AuroraRoom {
     this.autoReconnect = opts.autoReconnect ?? true;
     this.maxReconnectDelayMs = opts.maxReconnectDelayMs ?? DEFAULT_MAX_RECONNECT_MS;
     this.heartbeatMs = opts.heartbeatMs ?? DEFAULT_HEARTBEAT_MS;
+    this.instanceId = randomId();
     if (opts.debug) setConstructorDebug(true);
 
     const provider: TokenProvider | undefined = opts.tokenProvider;
@@ -142,10 +162,28 @@ export class AuroraRoom {
   }
 
   async connect(): Promise<void> {
-    if (this.destroyed) throw new Error('AuroraRoom has been destroyed');
+    if (this.destroyed) throw Errors.destroyed();
     if (this.currentState === 'connected' || this.currentState === 'connecting') return;
     this.setState('connecting');
     await this.attachSocket('initial');
+  }
+
+  /**
+   * Snapshot of internal state. Stable, low-cost, safe to log. Useful for
+   * embedding in customer support tickets and observability dashboards.
+   */
+  diagnostics(): RoomDiagnostics {
+    const bundle = this.tokenManager.current();
+    return {
+      roomId: this.roomId,
+      state: this.currentState,
+      reconnectAttempt: this.reconnectAttempt,
+      pendingChats: this.pendingChats.size,
+      socketId: this.socket?.id ?? null,
+      tokenExpiresAtMs: bundle?.embedExpiresAtMs ?? null,
+      lastErrorCode: this.lastErrorCode,
+      instanceId: this.instanceId,
+    };
   }
 
   disconnect(): void {
@@ -164,7 +202,7 @@ export class AuroraRoom {
   destroy(): void {
     this.destroyed = true;
     // Reject any pending chat sends so consumers don't await forever.
-    for (const p of this.pendingChats.values()) p.reject(new Error('room_destroyed'));
+    for (const p of this.pendingChats.values()) p.reject(Errors.destroyed());
     this.pendingChats.clear();
     this.disconnect();
     this.tokenManager.destroy();
@@ -186,7 +224,7 @@ export class AuroraRoom {
    * re-sent on the next connect with the same clientMessageId.
    */
   async sendChat(body: string, options: ChatSendOptions = {}): Promise<ChatSendResult> {
-    if (this.destroyed) throw new Error('AuroraRoom has been destroyed');
+    if (this.destroyed) throw Errors.destroyed();
     const clientMessageId = options.clientMessageId ?? randomId();
 
     if (options.optimistic) {
@@ -263,6 +301,7 @@ export class AuroraRoom {
     try {
       bundle = await this.tokenManager.acquire(reason);
     } catch (err) {
+      this.lastErrorCode = 'aurora.token_refresh_failed';
       this.emitter.emit('error', {
         code: 'token_acquire_failed',
         message: 'failed to acquire token',
@@ -295,6 +334,7 @@ export class AuroraRoom {
     });
 
     socket.on('connect_error', (err: Error) => {
+      this.lastErrorCode = 'aurora.connect_error';
       this.emitter.emit('error', { code: 'connect_error', message: err.message, cause: err });
       this.cleanupSocket();
       this.scheduleReconnect();
@@ -367,7 +407,7 @@ export class AuroraRoom {
       (resp: unknown) => {
         clearTimeout(timer);
         if (!resp || typeof resp !== 'object') {
-          pending.reject(new Error('malformed_ack'));
+          pending.reject(Errors.malformedAck('chat:send'));
           return;
         }
         const r = resp as {
@@ -402,22 +442,28 @@ export class AuroraRoom {
           status: 'rejected',
           error: r.error,
         });
-        pending.reject(new Error(r.error?.error ?? 'chat_send_failed'));
+        const code = r.error?.error ?? 'chat_send_failed';
+        this.lastErrorCode = code;
+        pending.reject(Errors.chatSendFailed(code));
       },
     );
   }
 
   private modCommand<T = void>(name: string, payload: Record<string, unknown>): Promise<T> {
-    if (this.destroyed) return Promise.reject(new Error('room_destroyed'));
-    if (!this.socket?.connected) return Promise.reject(new Error('not_connected'));
+    if (this.destroyed) return Promise.reject(Errors.destroyed());
+    if (!this.socket?.connected) return Promise.reject(Errors.notConnected());
     const sock = this.socket;
     return new Promise<T>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('moderation_ack_timeout')), 5_000);
+      const timer = setTimeout(() => reject(Errors.ackTimeout(name)), 5_000);
       sock.emit(name, payload, (resp: unknown) => {
         clearTimeout(timer);
         const r = resp as { ok?: boolean; error?: { error: string; message: string } } & T;
         if (r?.ok) resolve(r);
-        else reject(new Error(r?.error?.error ?? 'moderation_failed'));
+        else {
+          const code = r?.error?.error ?? 'moderation_failed';
+          this.lastErrorCode = code;
+          reject(Errors.moderationFailed(code));
+        }
       });
     });
   }

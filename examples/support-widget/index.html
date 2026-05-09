@@ -1,0 +1,241 @@
+<!doctype html>
+<!--
+  Aurora reference app: Live support widget.
+
+  Real-world shape:
+    - the customer's marketing/product page (mock here)
+    - a launcher button in the bottom-right corner
+    - on click, an iframe slides in carrying the Aurora embed
+    - chat-only mode (recording off, presence off) — minimal overhead
+
+  Token minting in production: the support backend mints one room per
+  customer-conversation. Here we accept URL params from `pnpm seed:demo`.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Acme Robotics — Customer support</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #fafaf7;
+        --fg: #18181b;
+        --muted: #6b7280;
+        --line: #e5e7eb;
+        --panel: #fff;
+        --accent: #ea580c;
+        --accent-fg: #fff;
+        --shadow: 0 12px 40px rgba(0, 0, 0, 0.18);
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0a0a0f;
+          --fg: #e6e6f0;
+          --muted: #8b94a3;
+          --line: #232733;
+          --panel: #15171d;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--fg);
+        font:
+          15px/1.55 ui-sans-serif,
+          system-ui,
+          -apple-system,
+          'Segoe UI',
+          Roboto,
+          sans-serif;
+      }
+      header {
+        padding: 24px;
+        max-width: 960px;
+        margin: 0 auto;
+      }
+      .nav {
+        font-weight: 700;
+        letter-spacing: 0.06em;
+      }
+      main {
+        max-width: 960px;
+        margin: 0 auto;
+        padding: 0 24px 64px;
+      }
+      h1 {
+        font-size: 32px;
+        margin: 16px 0 8px;
+      }
+      h2 {
+        font-size: 22px;
+        margin-top: 32px;
+      }
+      p {
+        color: var(--fg);
+      }
+
+      /* Launcher */
+      .launcher {
+        position: fixed;
+        right: 24px;
+        bottom: 24px;
+        z-index: 50;
+        background: var(--accent);
+        color: var(--accent-fg);
+        width: 56px;
+        height: 56px;
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        box-shadow: var(--shadow);
+        cursor: pointer;
+        border: 0;
+        font: inherit;
+      }
+      /* Modal */
+      .modal {
+        position: fixed;
+        right: 24px;
+        bottom: 96px;
+        width: min(380px, calc(100vw - 32px));
+        height: min(560px, calc(100vh - 120px));
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        box-shadow: var(--shadow);
+        overflow: hidden;
+        display: none;
+        flex-direction: column;
+        z-index: 60;
+        /* iOS safe-area */
+        padding-bottom: env(safe-area-inset-bottom);
+      }
+      .modal.open {
+        display: flex;
+      }
+      .modal-head {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 14px 16px;
+        border-bottom: 1px solid var(--line);
+        background: var(--panel);
+      }
+      .modal-head h3 {
+        font-size: 14px;
+        margin: 0;
+      }
+      .modal-head .close {
+        margin-left: auto;
+        cursor: pointer;
+        border: 0;
+        background: transparent;
+        color: inherit;
+        font-size: 16px;
+      }
+      iframe.embed {
+        flex: 1;
+        width: 100%;
+        border: 0;
+      }
+      .help {
+        padding: 24px;
+        color: var(--muted);
+        font-size: 13px;
+        text-align: center;
+      }
+
+      @media (max-width: 480px) {
+        .modal {
+          right: 0;
+          left: 0;
+          bottom: 0;
+          width: 100vw;
+          height: 80vh;
+          border-radius: 16px 16px 0 0;
+        }
+        .launcher {
+          right: 16px;
+          bottom: 16px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header><div class="nav">ACME ROBOTICS</div></header>
+    <main>
+      <h1>Industrial vision systems for legacy lines</h1>
+      <p>
+        Drop-in cameras + edge inference for factory floors that can't be retrofitted with modern
+        PLCs. We integrate with the systems you already run.
+      </p>
+      <h2>Got questions?</h2>
+      <p>Open the chat at the bottom-right. Our support team is online weekdays 9–18 CET.</p>
+    </main>
+
+    <button class="launcher" id="launcher" aria-label="Open support chat">💬</button>
+    <div class="modal" id="modal" role="dialog" aria-label="Support chat">
+      <div class="modal-head">
+        <strong>●</strong>
+        <h3>Acme Support</h3>
+        <button class="close" id="close" aria-label="Close">✕</button>
+      </div>
+      <div id="setup-help" class="help" style="display: none">
+        Pass <code>?roomId=…&embedToken=…</code> in the URL to open a real session.<br />
+        Or run <code>pnpm seed:demo</code>.
+      </div>
+      <iframe id="embed" class="embed" allow="autoplay" hidden></iframe>
+    </div>
+
+    <script>
+      const u = new URLSearchParams(location.search);
+      const apiBase = u.get('apiBase') ?? 'http://localhost:3000';
+      const embedOrigin = u.get('embedOrigin') ?? 'http://localhost:5175';
+      const roomId = u.get('roomId');
+      const embedToken = u.get('embedToken');
+      const expiresAtMs = Number(u.get('expiresAtMs')) || Date.now() + 10 * 60 * 1000;
+
+      const modal = document.getElementById('modal');
+      const embed = document.getElementById('embed');
+      const help = document.getElementById('setup-help');
+
+      function open() {
+        modal.classList.add('open');
+        if (!roomId || !embedToken) {
+          help.style.display = 'block';
+          embed.hidden = true;
+          return;
+        }
+        embed.hidden = false;
+        help.style.display = 'none';
+        if (embed.dataset.loaded) return;
+        embed.dataset.loaded = '1';
+        embed.src = embedOrigin + '/';
+        embed.addEventListener(
+          'load',
+          () => {
+            embed.contentWindow.postMessage(
+              {
+                v: 1,
+                type: 'aurora:configure',
+                payload: { apiBase, roomId, embedToken, expiresAtMs },
+              },
+              embedOrigin,
+            );
+          },
+          { once: true },
+        );
+      }
+      function close() {
+        modal.classList.remove('open');
+      }
+      document.getElementById('launcher').onclick = open;
+      document.getElementById('close').onclick = close;
+    </script>
+  </body>
+</html>

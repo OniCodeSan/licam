@@ -1,0 +1,336 @@
+<!doctype html>
+<!--
+  Aurora reference app: LMS classroom.
+
+  Real-world shape:
+    - student dashboard with course schedule
+    - enter a live class → side-by-side video + chat + raise-hand
+    - teacher-only controls (mute student, hide chat, end class)
+    - replay link surfaces after the recording is ready
+
+  Token minting in production: the LMS issues a per-student embed token
+  scoped to (course, session, role). Locally: pass URL params from
+  `pnpm seed:demo`.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Bridgewater LMS — Live Class</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f5f5f7;
+        --panel: #ffffff;
+        --line: #e5e7eb;
+        --fg: #18181b;
+        --muted: #6b7280;
+        --accent: #0f766e;
+        --accent-fg: #ffffff;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0f1115;
+          --panel: #15171d;
+          --line: #232733;
+          --fg: #e6e6f0;
+          --muted: #8b94a3;
+          --accent: #14b8a6;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--fg);
+        font:
+          14.5px/1.5 ui-sans-serif,
+          system-ui,
+          -apple-system,
+          'Segoe UI',
+          Roboto,
+          sans-serif;
+      }
+      .topbar {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        padding: 14px 24px;
+        background: var(--panel);
+        border-bottom: 1px solid var(--line);
+      }
+      .crumbs {
+        color: var(--muted);
+      }
+      .role-badge {
+        margin-left: auto;
+        padding: 4px 10px;
+        border-radius: 999px;
+        background: var(--accent);
+        color: var(--accent-fg);
+        font-size: 12px;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+      }
+      main {
+        max-width: 1200px;
+        margin: 24px auto;
+        padding: 0 24px;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 320px;
+        gap: 24px;
+      }
+      @media (max-width: 880px) {
+        main {
+          grid-template-columns: 1fr;
+        }
+      }
+      .stage {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 16px;
+      }
+      .stage h1 {
+        font-size: 20px;
+        margin: 0 0 4px;
+      }
+      .stage .meta {
+        color: var(--muted);
+        font-size: 13px;
+        margin-bottom: 14px;
+      }
+      .frame {
+        position: relative;
+        aspect-ratio: 16 / 9;
+        background: #000;
+        border-radius: 10px;
+        overflow: hidden;
+        margin-bottom: 12px;
+      }
+      .frame iframe {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        border: 0;
+      }
+      .controls {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+      .controls button {
+        padding: 8px 14px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: transparent;
+        color: inherit;
+        cursor: pointer;
+        font: inherit;
+      }
+      .controls button.primary {
+        border-color: var(--accent);
+        background: var(--accent);
+        color: var(--accent-fg);
+      }
+      .controls button[hidden] {
+        display: none;
+      }
+      aside.roster {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 16px;
+      }
+      aside.roster h2 {
+        font-size: 13px;
+        margin: 0 0 8px;
+        color: var(--muted);
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+      }
+      .student {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 0;
+      }
+      .student .name {
+        flex: 1;
+      }
+      .student .hand {
+        color: var(--accent);
+        font-weight: 600;
+      }
+      .empty {
+        color: var(--muted);
+        font-size: 13px;
+      }
+      .replay-banner {
+        margin-top: 12px;
+        padding: 10px 14px;
+        border-radius: 8px;
+        background: rgba(20, 184, 166, 0.12);
+        color: var(--accent);
+        font-size: 13px;
+        display: none;
+      }
+      .replay-banner.show {
+        display: block;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="topbar">
+      <strong>Bridgewater LMS</strong>
+      <span class="crumbs">CS 374 · Distributed Systems · Lecture 09</span>
+      <span class="role-badge" id="role-badge">Student</span>
+    </div>
+    <main>
+      <section class="stage">
+        <h1 id="lesson-title">CAP, PACELC, and the limits of consensus</h1>
+        <p class="meta" id="lesson-meta">Live · 50 min · Prof. Adelaide Marsh</p>
+        <div class="frame">
+          <iframe id="aurora" allow="autoplay; microphone" hidden></iframe>
+          <div
+            id="cover"
+            style="
+              position: absolute;
+              inset: 0;
+              display: flex;
+              align-items: center;
+              justify-content: center;
+              color: #cfd0e0;
+            "
+          >
+            Click <em>Join class</em> to enter
+          </div>
+        </div>
+        <div class="controls">
+          <button id="join" class="primary">Join class</button>
+          <button id="raise-hand" hidden>✋ Raise hand</button>
+          <button id="mute-all" hidden>Mute all students</button>
+          <button id="end-class" hidden>End class</button>
+        </div>
+        <div id="replay" class="replay-banner">
+          Recording ready — <a href="#" id="replay-link">watch the replay</a>
+        </div>
+      </section>
+
+      <aside class="roster">
+        <h2>Roster (live)</h2>
+        <div id="roster"><div class="empty">Empty room.</div></div>
+      </aside>
+    </main>
+
+    <script>
+      const u = new URLSearchParams(location.search);
+      const apiBase = u.get('apiBase') ?? 'http://localhost:3000';
+      const embedOrigin = u.get('embedOrigin') ?? 'http://localhost:5175';
+      const roomId = u.get('roomId');
+      const embedToken = u.get('embedToken');
+      const expiresAtMs = Number(u.get('expiresAtMs')) || Date.now() + 10 * 60 * 1000;
+      const isTeacher = (u.get('role') ?? 'viewer') === 'host';
+
+      if (isTeacher) {
+        document.getElementById('role-badge').textContent = 'Teacher';
+        for (const id of ['mute-all', 'end-class']) document.getElementById(id).hidden = false;
+      }
+
+      const iframe = document.getElementById('aurora');
+      const cover = document.getElementById('cover');
+
+      document.getElementById('join').onclick = () => {
+        if (!roomId || !embedToken) {
+          alert('Missing roomId/embedToken in URL. Run `pnpm seed:demo`.');
+          return;
+        }
+        iframe.hidden = false;
+        cover.remove();
+        document.getElementById('raise-hand').hidden = false;
+        iframe.src = embedOrigin + '/';
+        iframe.addEventListener(
+          'load',
+          () => {
+            iframe.contentWindow.postMessage(
+              {
+                v: 1,
+                type: 'aurora:configure',
+                payload: { apiBase, roomId, embedToken, expiresAtMs },
+              },
+              embedOrigin,
+            );
+          },
+          { once: true },
+        );
+      };
+
+      document.getElementById('raise-hand').onclick = () => {
+        iframe.contentWindow?.postMessage(
+          { v: 1, type: 'aurora:command', payload: { command: 'reaction', kind: 'raise-hand' } },
+          embedOrigin,
+        );
+      };
+
+      document.getElementById('end-class').onclick = () => {
+        if (!confirm('End class for everyone?')) return;
+        iframe.contentWindow?.postMessage(
+          { v: 1, type: 'aurora:command', payload: { command: 'disconnect' } },
+          embedOrigin,
+        );
+      };
+
+      // Maintain a tiny roster from the embed's forwarded events.
+      const roster = new Map();
+      const renderRoster = () => {
+        const el = document.getElementById('roster');
+        if (roster.size === 0) {
+          el.innerHTML = '<div class="empty">Empty room.</div>';
+          return;
+        }
+        el.innerHTML = '';
+        for (const [id, info] of roster) {
+          const row = document.createElement('div');
+          row.className = 'student';
+          row.innerHTML =
+            '<span class="name"></span>' + (info.hand ? '<span class="hand">✋</span>' : '');
+          row.querySelector('.name').textContent = info.identity;
+          el.appendChild(row);
+        }
+      };
+
+      window.addEventListener('message', (event) => {
+        if (event.origin !== embedOrigin) return;
+        const m = event.data;
+        if (!m || typeof m.type !== 'string' || !m.type.startsWith('aurora:')) return;
+        if (m.type === 'aurora:event' && m.payload?.event === 'participant:joined') {
+          const p = m.payload.data;
+          roster.set(p.connectionId ?? p.identity, { identity: p.identity });
+          renderRoster();
+        } else if (m.type === 'aurora:event' && m.payload?.event === 'participant:left') {
+          const p = m.payload.data;
+          roster.delete(p.connectionId ?? p.identity);
+          renderRoster();
+        } else if (m.type === 'aurora:event' && m.payload?.event === 'reaction:burst') {
+          const r = m.payload.data;
+          if (r.kind === 'raise-hand') {
+            const id = r.connectionId ?? r.identity;
+            const info = roster.get(id);
+            if (info) {
+              info.hand = true;
+              renderRoster();
+              setTimeout(() => {
+                info.hand = false;
+                renderRoster();
+              }, 4000);
+            }
+          }
+        }
+      });
+    </script>
+  </body>
+</html>

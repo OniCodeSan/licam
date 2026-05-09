@@ -6,6 +6,8 @@
  * for server-side mint endpoints. This client is provided for backend or
  * tooling environments (e.g. our own loadtest harness).
  */
+import { Errors } from './errors.js';
+
 export interface AuroraClientOptions {
   apiBase: string;
   /** Server-side API key. Never expose to browsers. */
@@ -60,7 +62,8 @@ export class AuroraClient {
     });
     if (!res.ok) {
       const text = await res.text();
-      throw new Error(`aurora ${path} failed: ${res.status} ${text}`);
+      const requestId = res.headers.get('x-request-id') ?? undefined;
+      throw Errors.apiError(path, res.status, text, requestId);
     }
     return (await res.json()) as T;
   }

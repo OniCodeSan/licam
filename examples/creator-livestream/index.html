@@ -1,0 +1,337 @@
+<!doctype html>
+<!--
+  Aurora reference app: Creator livestream page.
+
+  Real-world shape:
+    - branded creator page (avatar, banner, follower count, schedule)
+    - live video + chat + reactions
+    - "subscribe" CTA, donation hint, recent stream archive
+
+  Note: Aurora is positioned as embedded realtime infrastructure, not a
+  consumer-facing creator network. This reference exists to demonstrate
+  that customer products which DO build creator features can fit Aurora
+  underneath without owning the realtime plumbing.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>StreamCo — @maya · Live</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #0d0c11;
+        --panel: #16151d;
+        --line: #29283a;
+        --fg: #f1eefe;
+        --muted: #918eaa;
+        --accent: #c84df0;
+        --accent-fg: #fff;
+        --live: #ff4757;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--fg);
+        font:
+          14.5px/1.5 ui-sans-serif,
+          system-ui,
+          -apple-system,
+          'Segoe UI',
+          Roboto,
+          sans-serif;
+      }
+      header {
+        background: linear-gradient(135deg, #6e3ad2 0%, #c84df0 100%);
+        height: 160px;
+      }
+      .creator-bar {
+        max-width: 1180px;
+        margin: -56px auto 0;
+        padding: 0 24px;
+        display: flex;
+        align-items: end;
+        gap: 18px;
+      }
+      .avatar {
+        width: 96px;
+        height: 96px;
+        border-radius: 50%;
+        border: 3px solid var(--bg);
+        background: #4a3268;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 36px;
+        font-weight: 700;
+      }
+      .creator-meta {
+        padding-bottom: 8px;
+        flex: 1;
+      }
+      .creator-meta h1 {
+        font-size: 20px;
+        margin: 0;
+      }
+      .creator-meta p {
+        margin: 4px 0;
+        color: var(--muted);
+        font-size: 13px;
+      }
+      .live-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        background: var(--live);
+        color: #fff;
+        padding: 4px 10px;
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        border-radius: 6px;
+        text-transform: uppercase;
+      }
+      .live-pill::before {
+        content: '';
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: #fff;
+        animation: pulse 1.6s infinite;
+      }
+      @keyframes pulse {
+        0%,
+        100% {
+          opacity: 1;
+        }
+        50% {
+          opacity: 0.4;
+        }
+      }
+      .actions {
+        margin-left: auto;
+        padding-bottom: 8px;
+        display: flex;
+        gap: 8px;
+      }
+      .actions button {
+        padding: 8px 14px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: transparent;
+        color: inherit;
+        cursor: pointer;
+        font: inherit;
+      }
+      .actions button.primary {
+        background: var(--accent);
+        color: var(--accent-fg);
+        border-color: transparent;
+      }
+      main {
+        max-width: 1180px;
+        margin: 24px auto;
+        padding: 0 24px 64px;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 360px;
+        gap: 24px;
+      }
+      @media (max-width: 880px) {
+        main {
+          grid-template-columns: 1fr;
+        }
+      }
+      .stage {
+        position: relative;
+        aspect-ratio: 16 / 9;
+        background: #000;
+        border-radius: 14px;
+        overflow: hidden;
+      }
+      .stage iframe {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        border: 0;
+      }
+      .description {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 16px;
+        margin-top: 14px;
+      }
+      .description h3 {
+        margin: 0 0 6px;
+        font-size: 16px;
+      }
+      .desc-text {
+        color: var(--muted);
+      }
+      aside.chat-side {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        padding: 16px;
+        min-height: 480px;
+        position: sticky;
+        top: 16px;
+      }
+      .chat-help {
+        color: var(--muted);
+        font-size: 13px;
+        padding: 16px 0;
+        text-align: center;
+      }
+      .recent-streams {
+        margin-top: 24px;
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+        gap: 14px;
+      }
+      .stream-card {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        overflow: hidden;
+        cursor: pointer;
+      }
+      .stream-card .thumb {
+        aspect-ratio: 16 / 9;
+        background: #2a2640;
+      }
+      .stream-card .title {
+        padding: 8px 10px;
+        font-size: 13px;
+        font-weight: 600;
+      }
+      .stream-card .views {
+        padding: 0 10px 10px;
+        color: var(--muted);
+        font-size: 12px;
+      }
+    </style>
+  </head>
+  <body>
+    <header></header>
+    <div class="creator-bar">
+      <div class="avatar">M</div>
+      <div class="creator-meta">
+        <h1>@maya · live coding · esports</h1>
+        <p>12,403 followers · streaming weeknights 19:00 CET</p>
+      </div>
+      <div class="actions">
+        <button>Notify me</button>
+        <button class="primary">Subscribe</button>
+      </div>
+    </div>
+
+    <main>
+      <section>
+        <div class="stage" style="position: relative">
+          <span class="live-pill" style="position: absolute; top: 14px; left: 14px; z-index: 2"
+            >Live</span
+          >
+          <iframe id="aurora" allow="autoplay" hidden></iframe>
+          <div
+            id="cover"
+            style="
+              position: absolute;
+              inset: 0;
+              display: flex;
+              align-items: center;
+              justify-content: center;
+              color: #cfd0e0;
+            "
+          >
+            <button
+              id="watch"
+              style="
+                padding: 14px 24px;
+                border: 0;
+                border-radius: 10px;
+                background: var(--accent);
+                color: #fff;
+                font-weight: 600;
+                cursor: pointer;
+              "
+            >
+              ▶ Watch live
+            </button>
+          </div>
+        </div>
+        <div class="description">
+          <h3>Tonight: shipping a custom search index in TypeScript</h3>
+          <p class="desc-text">
+            Continuing the build series — implementing query parsing and writing the merger by hand.
+            Drop in for live questions or stay until the end for the recap.
+          </p>
+        </div>
+        <h3 style="margin-top: 24px">Recent streams</h3>
+        <div class="recent-streams">
+          <div class="stream-card">
+            <div class="thumb"></div>
+            <div class="title">B-tree leaf packing</div>
+            <div class="views">2,340 views · 3 days ago</div>
+          </div>
+          <div class="stream-card">
+            <div class="thumb"></div>
+            <div class="title">Building tries from scratch</div>
+            <div class="views">1,108 views · 6 days ago</div>
+          </div>
+          <div class="stream-card">
+            <div class="thumb"></div>
+            <div class="title">FST + suffix arrays Q&amp;A</div>
+            <div class="views">894 views · 9 days ago</div>
+          </div>
+        </div>
+      </section>
+
+      <aside class="chat-side">
+        <div class="chat-help" id="chat-help">
+          The chat panel renders inside the live embed.<br />
+          Click <strong>Watch live</strong> to join.
+        </div>
+      </aside>
+    </main>
+
+    <script>
+      const u = new URLSearchParams(location.search);
+      const apiBase = u.get('apiBase') ?? 'http://localhost:3000';
+      const embedOrigin = u.get('embedOrigin') ?? 'http://localhost:5175';
+      const roomId = u.get('roomId');
+      const embedToken = u.get('embedToken');
+      const expiresAtMs = Number(u.get('expiresAtMs')) || Date.now() + 10 * 60 * 1000;
+
+      const iframe = document.getElementById('aurora');
+      const cover = document.getElementById('cover');
+      document.getElementById('watch').onclick = () => {
+        if (!roomId || !embedToken) {
+          alert('Missing roomId/embedToken — run `pnpm seed:demo` first.');
+          return;
+        }
+        iframe.hidden = false;
+        cover.remove();
+        iframe.src = embedOrigin + '/';
+        iframe.addEventListener(
+          'load',
+          () => {
+            iframe.contentWindow.postMessage(
+              {
+                v: 1,
+                type: 'aurora:configure',
+                payload: { apiBase, roomId, embedToken, expiresAtMs },
+              },
+              embedOrigin,
+            );
+          },
+          { once: true },
+        );
+      };
+    </script>
+  </body>
+</html>

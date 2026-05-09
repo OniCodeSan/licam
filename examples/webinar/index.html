@@ -1,0 +1,294 @@
+<!doctype html>
+<!--
+  Aurora reference app: Embedded webinar.
+
+  Real-world shape:
+    - landing page with branded panel, scheduled time, signup gate
+    - "join" mints a short-lived embed token from the customer backend
+    - iframe-embedded Aurora session with chat + reactions + presence
+    - graceful banner if the room hasn't started yet
+
+  This is intentionally vanilla HTML so it runs anywhere. The token is
+  minted via a hypothetical customer endpoint at /api/aurora/join — for
+  the local sandbox, run `pnpm seed:demo` and paste the URL params.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Acme — Q3 Product Webinar</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #fafafa;
+        --panel: #ffffff;
+        --line: #e5e7eb;
+        --fg: #18181b;
+        --muted: #6b7280;
+        --accent: #5b6cff;
+        --accent-fg: #ffffff;
+        --ok: #16a34a;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0a0a0f;
+          --panel: #131320;
+          --line: #23233a;
+          --fg: #e6e6f0;
+          --muted: #8a8aa0;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--fg);
+        font:
+          15px/1.5 ui-sans-serif,
+          system-ui,
+          -apple-system,
+          'Segoe UI',
+          Roboto,
+          sans-serif;
+      }
+      header {
+        max-width: 1080px;
+        margin: 0 auto;
+        padding: 24px 24px 0;
+      }
+      .brand {
+        font-weight: 700;
+        letter-spacing: 0.04em;
+      }
+      main {
+        max-width: 1080px;
+        margin: 24px auto 64px;
+        padding: 0 24px;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 320px;
+        gap: 32px;
+      }
+      @media (max-width: 880px) {
+        main {
+          grid-template-columns: 1fr;
+        }
+      }
+      h1 {
+        font-size: 28px;
+        margin: 0 0 8px;
+      }
+      .stage {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        overflow: hidden;
+        padding: 20px;
+      }
+      .frame-wrap {
+        position: relative;
+        aspect-ratio: 16 / 9;
+        background: #000;
+        border-radius: 8px;
+        overflow: hidden;
+        margin-top: 16px;
+      }
+      .frame-wrap iframe {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        border: 0;
+      }
+      .frame-wrap .placeholder {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        color: #cfd0e0;
+        gap: 12px;
+      }
+      .pill {
+        display: inline-block;
+        padding: 4px 10px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        background: rgba(91, 108, 255, 0.12);
+        color: var(--accent);
+      }
+      .schedule {
+        color: var(--muted);
+        font-size: 14px;
+      }
+      .register {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 20px;
+        position: sticky;
+        top: 16px;
+      }
+      .register input,
+      .register button {
+        font: inherit;
+      }
+      .register input {
+        width: 100%;
+        padding: 10px 12px;
+        background: transparent;
+        color: inherit;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        margin: 6px 0 14px;
+      }
+      .register button {
+        width: 100%;
+        padding: 10px 14px;
+        border: 0;
+        border-radius: 8px;
+        background: var(--accent);
+        color: var(--accent-fg);
+        font-weight: 600;
+        cursor: pointer;
+      }
+      .register button[disabled] {
+        opacity: 0.6;
+        cursor: not-allowed;
+      }
+      .meta {
+        color: var(--muted);
+        font-size: 13px;
+        margin-top: 12px;
+      }
+      .agenda li {
+        margin-bottom: 6px;
+      }
+      .status {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 13px;
+        color: var(--muted);
+        margin-top: 12px;
+      }
+      .dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--muted);
+      }
+      .dot.ok {
+        background: var(--ok);
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="brand">ACME ▸ Webinars</div>
+    </header>
+    <main>
+      <section class="stage">
+        <span class="pill">Live Q3 Webinar</span>
+        <h1>Realtime infrastructure for B2B SaaS</h1>
+        <p class="schedule">Hosted by Aurora — September 9, 2026 · 60 min</p>
+        <ul class="agenda">
+          <li>Why your auth flow is the wrong place to put presence</li>
+          <li>Recording lifecycle done well</li>
+          <li>Webhook delivery without surprises</li>
+          <li>Q&A</li>
+        </ul>
+        <div class="frame-wrap">
+          <iframe id="aurora" allow="autoplay; clipboard-read" hidden></iframe>
+          <div id="placeholder" class="placeholder">
+            <div class="pill" style="background: rgba(255, 255, 255, 0.1); color: #fff">
+              Not joined yet
+            </div>
+            <p>Register on the right to receive your seat.</p>
+          </div>
+        </div>
+        <div class="status"><span id="dot" class="dot"></span><span id="status">Idle</span></div>
+      </section>
+
+      <aside class="register">
+        <h2 style="margin: 0 0 4px">Save your seat</h2>
+        <p class="meta">A short link is emailed and shown on the screen.</p>
+        <label for="name">Name</label>
+        <input id="name" placeholder="Maria" autocomplete="name" />
+        <label for="email">Work email</label>
+        <input id="email" placeholder="maria@acme.com" type="email" autocomplete="email" />
+        <button id="join">Join the webinar</button>
+        <p class="meta">
+          By joining you'll be visible to other attendees with the name above. We never share your
+          email with hosts.
+        </p>
+      </aside>
+    </main>
+
+    <script>
+      // The customer page would normally call its own backend here. For the
+      // local demo, we accept apiBase + roomId + embedToken in the URL.
+      const u = new URLSearchParams(location.search);
+      const apiBase = u.get('apiBase') ?? 'http://localhost:3000';
+      const embedOrigin = u.get('embedOrigin') ?? 'http://localhost:5175';
+      const roomId = u.get('roomId');
+      const embedToken = u.get('embedToken');
+      const expiresAtMs = Number(u.get('expiresAtMs')) || Date.now() + 5 * 60 * 1000;
+
+      const dot = document.getElementById('dot');
+      const status = document.getElementById('status');
+      const setState = (label, ok) => {
+        status.textContent = label;
+        dot.classList.toggle('ok', !!ok);
+      };
+
+      const iframe = document.getElementById('aurora');
+      const placeholder = document.getElementById('placeholder');
+      const joinBtn = document.getElementById('join');
+
+      joinBtn.addEventListener('click', () => {
+        const name = document.getElementById('name').value.trim() || 'attendee';
+        if (!roomId || !embedToken) {
+          alert(
+            'Missing roomId/embedToken in URL.\n\nIn the local sandbox: run `pnpm seed:demo` and append the params it prints.\n\nIn production: have your backend mint a join-token here.',
+          );
+          return;
+        }
+        iframe.hidden = false;
+        placeholder.style.display = 'none';
+        joinBtn.disabled = true;
+        joinBtn.textContent = 'Joined';
+        iframe.src = embedOrigin + '/';
+        iframe.addEventListener(
+          'load',
+          () => {
+            iframe.contentWindow.postMessage(
+              {
+                v: 1,
+                type: 'aurora:configure',
+                payload: { apiBase, roomId, embedToken, expiresAtMs, identity: name },
+              },
+              embedOrigin,
+            );
+          },
+          { once: true },
+        );
+      });
+
+      window.addEventListener('message', (event) => {
+        if (event.origin !== embedOrigin) return;
+        const m = event.data;
+        if (!m || typeof m.type !== 'string' || !m.type.startsWith('aurora:')) return;
+        if (m.type === 'aurora:state' && m.payload?.state) {
+          const s = m.payload.state;
+          setState(s, s === 'connected');
+        }
+      });
+    </script>
+  </body>
+</html>

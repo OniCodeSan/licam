@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Aurora Express embed</title>
+    <style>
+      body {
+        font:
+          14px ui-sans-serif,
+          system-ui;
+        padding: 16px;
+        max-width: 960px;
+        margin: 0 auto;
+      }
+      .frame {
+        width: 100%;
+        aspect-ratio: 16 / 9;
+        border: 1px solid #ddd;
+        border-radius: 8px;
+      }
+      input,
+      button {
+        font: inherit;
+        padding: 8px 12px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Aurora — Express integration</h1>
+    <p>Backend at <code>/api/aurora/join</code> mints the token, browser renders the embed.</p>
+    <form id="form">
+      <label
+        >Room ID
+        <input id="roomId" placeholder="00000000-0000-0000-0000-000000000000" required />
+      </label>
+      <button type="submit">Join</button>
+    </form>
+    <iframe id="aurora" class="frame" allow="autoplay; clipboard-read" hidden></iframe>
+    <pre
+      id="log"
+      style="background: #f6f6f6; padding: 8px; margin-top: 12px; max-height: 160px; overflow: auto"
+    ></pre>
+    <script>
+      const form = document.getElementById('form');
+      const iframe = document.getElementById('aurora');
+      const log = document.getElementById('log');
+      const embedOrigin = location.origin.replace(/:8080$/, ':5175'); // adjust to your hosted embed
+      const apiBase = location.origin.replace(/:8080$/, ':3000');
+      const append = (line) => {
+        log.textContent =
+          new Date().toISOString().slice(11, 19) + ' ' + line + '\n' + log.textContent;
+      };
+
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const roomId = document.getElementById('roomId').value.trim();
+        const r = await fetch('/api/aurora/join', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ roomId }),
+        });
+        if (!r.ok) {
+          append('mint failed: ' + r.status);
+          return;
+        }
+        const jt = await r.json();
+        const params = new URLSearchParams({
+          apiBase,
+          roomId: jt.roomId,
+          embedToken: jt.embedToken,
+          expiresAtMs: String(Date.now() + jt.embedExpiresIn * 1000),
+          livekitUrl: jt.livekitUrl,
+          livekitToken: jt.livekitToken,
+        });
+        iframe.src = embedOrigin + '/?' + params.toString();
+        iframe.hidden = false;
+        append('joined ' + jt.roomId + ' as ' + jt.identity);
+      });
+
+      window.addEventListener('message', (event) => {
+        if (event.origin !== embedOrigin) return;
+        const m = event.data;
+        if (!m?.type?.startsWith?.('aurora:')) return;
+        append(m.type + ' ' + JSON.stringify(m.payload ?? {}));
+      });
+    </script>
+  </body>
+</html>

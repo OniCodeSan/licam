@@ -21,6 +21,8 @@
     "test:coverage": "vitest run --coverage",
     "verify": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test",
     "seed:demo": "tsx scripts/seed-demo.ts",
+    "demo:activity": "pnpm --filter @aurora/devbox activity",
+    "demo:inspector": "pnpm --filter @aurora/devbox inspector",
     "clean": "turbo run clean && rm -rf node_modules"
   },
   "devDependencies": {

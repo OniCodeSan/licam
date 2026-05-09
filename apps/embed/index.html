@@ -113,6 +113,74 @@
         border-radius: 8px;
         font-size: 11px;
       }
+      /* Initial loading skeleton (no JS state yet). */
+      .skeleton {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-direction: column;
+        gap: 14px;
+        color: var(--muted);
+        background: var(--bg);
+        z-index: 5;
+        opacity: 1;
+        transition: opacity 0.2s ease-out;
+      }
+      .skeleton.hidden {
+        opacity: 0;
+        pointer-events: none;
+      }
+      .spinner {
+        width: 28px;
+        height: 28px;
+        border: 2px solid var(--line);
+        border-top-color: var(--accent);
+        border-radius: 50%;
+        animation: spin 0.9s linear infinite;
+      }
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      /* Token-expiry banner — appears in the bottom of the panel. */
+      .token-warning {
+        margin-top: 10px;
+        padding: 8px 10px;
+        border-radius: 8px;
+        background: rgba(255, 209, 110, 0.18);
+        color: var(--warn);
+        font-size: 11px;
+        display: none;
+      }
+      .token-warning.visible {
+        display: block;
+      }
+      /* Tighter layout on small viewports (phone-embedded support widgets). */
+      @media (max-width: 380px) {
+        .panel {
+          padding: 14px;
+        }
+        .row {
+          margin-bottom: 8px;
+        }
+      }
+      /* Degraded mode banner: connected but reduced features (e.g. quota or
+         feature flag forcing chat-only). */
+      .degraded {
+        margin-top: 10px;
+        padding: 8px 10px;
+        border-radius: 8px;
+        background: rgba(138, 138, 160, 0.18);
+        color: var(--muted);
+        font-size: 11px;
+        display: none;
+      }
+      .degraded.visible {
+        display: block;
+      }
     </style>
   </head>
   <body>
@@ -138,7 +206,13 @@
           </div>
         </div>
         <div class="small" id="hint">Waiting for token…</div>
+        <div class="token-warning" id="token-warning"></div>
+        <div class="degraded" id="degraded"></div>
       </div>
+    </div>
+    <div class="skeleton" id="skeleton">
+      <div class="spinner"></div>
+      <div class="small">Loading Aurora…</div>
     </div>
     <div class="overlay" id="reconnect">
       <div class="panel">

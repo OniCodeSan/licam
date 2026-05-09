@@ -44,7 +44,33 @@ export interface OutgoingError {
   payload: { code: string; message: string };
 }
 
-export type OutgoingMessage = OutgoingState | OutgoingEvent | OutgoingError;
+/**
+ * Reports the iframe's content size so a parent can optionally auto-resize
+ * its container to avoid scrollbars (the support-widget pattern).
+ */
+export interface OutgoingResize {
+  v: typeof AURORA_PROTOCOL_VERSION;
+  type: 'aurora:resize';
+  payload: { width: number; height: number };
+}
+
+/**
+ * Fires when the embed token is within the warning window of expiry.
+ * Parents typically respond by minting a fresh token via their backend
+ * and posting it back as `aurora:refresh-token`.
+ */
+export interface OutgoingTokenExpiring {
+  v: typeof AURORA_PROTOCOL_VERSION;
+  type: 'aurora:token-expiring';
+  payload: { expiresAtMs: number; remainingMs: number };
+}
+
+export type OutgoingMessage =
+  | OutgoingState
+  | OutgoingEvent
+  | OutgoingError
+  | OutgoingResize
+  | OutgoingTokenExpiring;
 
 export interface IncomingConfigure {
   v?: number;
@@ -65,6 +91,22 @@ export interface IncomingDisconnect {
   type: 'aurora:disconnect';
 }
 
+/**
+ * Generic command channel for parent → embed actions. Useful for hosting
+ * pages that want to fire reactions / send chat without owning a live SDK
+ * instance themselves (the LMS reference uses `reaction` here).
+ */
+export interface IncomingCommand {
+  v?: number;
+  type: 'aurora:command';
+  payload: {
+    command: 'reaction' | 'chat' | 'disconnect' | 'reconnect';
+    kind?: string; // for reaction
+    body?: string; // for chat
+    clientMessageId?: string;
+  };
+}
+
 export interface IncomingRefresh {
   v?: number;
   type: 'aurora:refresh-token';
@@ -77,7 +119,11 @@ export interface IncomingRefresh {
   };
 }
 
-export type IncomingMessage = IncomingConfigure | IncomingDisconnect | IncomingRefresh;
+export type IncomingMessage =
+  | IncomingConfigure
+  | IncomingDisconnect
+  | IncomingRefresh
+  | IncomingCommand;
 
 export function postToParent(msg: Omit<OutgoingMessage, 'v'>) {
   const target = window.parent;
