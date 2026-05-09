@@ -3,12 +3,31 @@
  * Bootstrap, signal handling, graceful shutdown. App wiring is in `app.ts`.
  * Realtime gateway attaches to the same HTTP server after Fastify is ready.
  */
-import { loadEnv } from '@aurora/shared';
+import { formatProductionIssues, loadEnv, validateProductionEnv } from '@aurora/shared';
 import { buildApp } from './app.js';
 import { mountRealtimeGateway } from './modules/live/gateway.js';
 
 async function main() {
   const env = loadEnv();
+
+  // Production guardrails. ABORT_ON_PROD_WARN flips warnings into errors
+  // for orgs that want their boot to refuse on any soft issue.
+  const issues = validateProductionEnv(env, {
+    allowInsecureRedis: process.env.ALLOW_INSECURE_REDIS === 'true',
+    allowInsecureS3: process.env.ALLOW_INSECURE_S3 === 'true',
+  });
+  const escalateWarnings = process.env.ABORT_ON_PROD_WARN === 'true';
+  const fatal = issues.filter(
+    (i) => i.level === 'error' || (escalateWarnings && i.level === 'warn'),
+  );
+  if (issues.length > 0) {
+    console.warn(`[aurora] production env check:\n${formatProductionIssues(issues)}`);
+  }
+  if (fatal.length > 0) {
+    console.error('[aurora] refusing to start due to production env issues');
+    process.exit(2);
+  }
+
   const app = await buildApp(env);
 
   try {

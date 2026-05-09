@@ -11,9 +11,11 @@ import { createDb, PostgresEventStore } from '@aurora/db';
 import { PresenceRegistry } from '@aurora/realtime-core';
 import {
   createLogger,
+  formatProductionIssues,
   loadEnv,
   metrics as auroraMetrics,
   RedisStreamsEventBus,
+  validateProductionEnv,
 } from '@aurora/shared';
 import { Queue } from 'bullmq';
 import { sql as dsql } from 'drizzle-orm';
@@ -22,9 +24,21 @@ import { LoggingMetricsSink, QueueMetrics } from './metrics.js';
 import { DEFAULT_REAPER_OPTIONS, runReaperOnce } from './reaper.js';
 import { EventFanoutConsumer } from './workers/event-fanout.js';
 import { WEBHOOK_QUEUE_NAME } from './workers/event-fanout.js';
+import { runUsageAggregatorOnce } from './workers/usage-aggregator.js';
 import { WebhookDeliveryWorker } from './workers/webhook-delivery.js';
 
 const env = loadEnv();
+const prodIssues = validateProductionEnv(env, {
+  allowInsecureRedis: process.env.ALLOW_INSECURE_REDIS === 'true',
+  allowInsecureS3: process.env.ALLOW_INSECURE_S3 === 'true',
+});
+if (prodIssues.length > 0) {
+  console.warn(`[aurora-worker] production env check:\n${formatProductionIssues(prodIssues)}`);
+}
+if (prodIssues.some((i) => i.level === 'error')) {
+  console.error('[aurora-worker] refusing to start due to production env issues');
+  process.exit(2);
+}
 const log = createLogger({ service: 'aurora-worker', level: env.LOG_LEVEL });
 const queues = env.WORKER_QUEUES.split(',')
   .map((q) => q.trim())
@@ -44,6 +58,10 @@ const presence = new PresenceRegistry(redis, {
 let reaperTimer: NodeJS.Timeout | null = null;
 let reaperInFlight = false;
 const REAPER_INTERVAL_MS = 60_000;
+
+let usageTimer: NodeJS.Timeout | null = null;
+let usageInFlight = false;
+const USAGE_INTERVAL_MS = 60_000;
 
 let fanout: EventFanoutConsumer | null = null;
 let deliveryWorker: WebhookDeliveryWorker | null = null;
@@ -80,6 +98,25 @@ async function preflight() {
     log.info('reaper queue not enabled (set WORKER_QUEUES=…,reaper to turn it on)');
   }
 
+  if (queues.includes('usage')) {
+    log.info({ intervalMs: USAGE_INTERVAL_MS }, 'usage_aggregator.scheduled');
+    const usagePass = async () => {
+      if (usageInFlight) return;
+      usageInFlight = true;
+      try {
+        await runUsageAggregatorOnce({ db, redis, logger: log });
+      } catch (err) {
+        log.error({ err }, 'usage_aggregator.pass.failed');
+      } finally {
+        usageInFlight = false;
+      }
+    };
+    await usagePass();
+    usageTimer = setInterval(() => void usagePass(), USAGE_INTERVAL_MS);
+  } else {
+    log.info('usage queue not enabled (set WORKER_QUEUES=…,usage to turn it on)');
+  }
+
   if (queues.includes('webhooks')) {
     webhookQueue = new Queue(WEBHOOK_QUEUE_NAME, {
       connection: redis as unknown as never,
@@ -107,6 +144,7 @@ async function shutdown(signal: string) {
   log.info({ signal }, 'shutting down');
   clearInterval(heartbeat);
   if (reaperTimer) clearInterval(reaperTimer);
+  if (usageTimer) clearInterval(usageTimer);
   fanout?.stop();
   if (deliveryWorker) await deliveryWorker.close();
   if (webhookQueue) await webhookQueue.close();

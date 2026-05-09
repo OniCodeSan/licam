@@ -1,9 +1,22 @@
 # Aurora Realtime
 
-> Modular realtime infrastructure for creator platforms, LMS, ecommerce, communities, and enterprise.
-> **The Stripe + Vercel of realtime infrastructure.**
+> **Embedded realtime infrastructure for business applications.**
+>
+> The control plane around LiveKit + Postgres + Redis + S3 — for SaaS, LMS,
+> communities, ecommerce, and enterprise teams that need realtime as a
+> dependable building block, not a creator-tools playground.
 
-Aurora Realtime is the control plane around LiveKit (media), Postgres (state), Redis (queues + pub/sub), and S3 (recordings). Customers embed it via SDK, iframe, or REST.
+Aurora is **not**:
+
+- a gaming platform
+- a Twitch or Discord clone
+- a social network
+
+Aurora is the load-bearing piece you ship behind your product so that customer
+sessions, live operations, classroom interactions, and team collaboration
+have a contract: events, durability, replay, recordings, webhooks.
+
+Three deployment modes, one codebase: see [docs/architecture/18-deployment-modes.md](docs/architecture/18-deployment-modes.md).
 
 ---
 

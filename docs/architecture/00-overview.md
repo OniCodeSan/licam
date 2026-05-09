@@ -4,26 +4,31 @@ Aurora Realtime is a multi-tenant, event-driven control plane that wraps LiveKit
 
 ## Index
 
-| #   | Doc                                                    | Topic                                        |
-| --- | ------------------------------------------------------ | -------------------------------------------- |
-| 00  | this file                                              | High-level overview                          |
-| 01  | [event-lifecycle](01-event-lifecycle.md)               | Event envelope, versioning, idempotency      |
-| 02  | [websocket-lifecycle](02-websocket-lifecycle.md)       | Connect, fan-out, throttling, replay         |
-| 03  | [room-state-machine](03-room-state-machine.md)         | Status transitions, concurrency              |
-| 04  | [queue-topology](04-queue-topology.md)                 | Streams + BullMQ, DLQ, metrics               |
-| 05  | [presence-lifecycle](05-presence-lifecycle.md)         | Redis-only heartbeats, sweep, multi-device   |
-| 06  | [auth-token-flows](06-auth-token-flows.md)             | session/api/embed JWTs, scopes, replay       |
-| 07  | [docker-topology](07-docker-topology.md)               | Local stack, healthchecks, hot reload        |
-| 08  | [failure-modes](08-failure-modes.md)                   | Cross-system failure analysis                |
-| 09  | [room-join-flow](09-room-join-flow.md)                 | End-to-end Phase 1 join flow + runbook       |
-| 10  | [edge-cases](10-edge-cases.md)                         | Edge cases discovered during Phase 1         |
-| 11  | [stability-and-chaos](11-stability-and-chaos.md)       | Failure modes, races, observability surface  |
-| 12  | [cross-node-readiness](12-cross-node-readiness.md)     | Multi-replica checklist + follow-ups         |
-| 13  | [interactions-and-media](13-interactions-and-media.md) | Chat / reactions / moderation / media bridge |
-| 14  | [recording-lifecycle](14-recording-lifecycle.md)       | Recording state machine + LiveKit egress     |
-| 15  | [webhook-guarantees](15-webhook-guarantees.md)         | Customer-facing webhook delivery contract    |
-| 16  | [admin-and-recovery](16-admin-and-recovery.md)         | Operator console + recovery guarantees       |
-| 17  | [customer-event-model](17-customer-event-model.md)     | Stable wire contract for external consumers  |
+| #   | Doc                                                    | Topic                                         |
+| --- | ------------------------------------------------------ | --------------------------------------------- |
+| 00  | this file                                              | High-level overview                           |
+| 01  | [event-lifecycle](01-event-lifecycle.md)               | Event envelope, versioning, idempotency       |
+| 02  | [websocket-lifecycle](02-websocket-lifecycle.md)       | Connect, fan-out, throttling, replay          |
+| 03  | [room-state-machine](03-room-state-machine.md)         | Status transitions, concurrency               |
+| 04  | [queue-topology](04-queue-topology.md)                 | Streams + BullMQ, DLQ, metrics                |
+| 05  | [presence-lifecycle](05-presence-lifecycle.md)         | Redis-only heartbeats, sweep, multi-device    |
+| 06  | [auth-token-flows](06-auth-token-flows.md)             | session/api/embed JWTs, scopes, replay        |
+| 07  | [docker-topology](07-docker-topology.md)               | Local stack, healthchecks, hot reload         |
+| 08  | [failure-modes](08-failure-modes.md)                   | Cross-system failure analysis                 |
+| 09  | [room-join-flow](09-room-join-flow.md)                 | End-to-end Phase 1 join flow + runbook        |
+| 10  | [edge-cases](10-edge-cases.md)                         | Edge cases discovered during Phase 1          |
+| 11  | [stability-and-chaos](11-stability-and-chaos.md)       | Failure modes, races, observability surface   |
+| 12  | [cross-node-readiness](12-cross-node-readiness.md)     | Multi-replica checklist + follow-ups          |
+| 13  | [interactions-and-media](13-interactions-and-media.md) | Chat / reactions / moderation / media bridge  |
+| 14  | [recording-lifecycle](14-recording-lifecycle.md)       | Recording state machine + LiveKit egress      |
+| 15  | [webhook-guarantees](15-webhook-guarantees.md)         | Customer-facing webhook delivery contract     |
+| 16  | [admin-and-recovery](16-admin-and-recovery.md)         | Operator console + recovery guarantees        |
+| 17  | [customer-event-model](17-customer-event-model.md)     | Stable wire contract for external consumers   |
+| 18  | [deployment-modes](18-deployment-modes.md)             | Cloud / hybrid / self-hosted topologies       |
+| 19  | [plans-and-entitlements](19-plans-and-entitlements.md) | Plan catalog + feature gating + quotas        |
+| 20  | [usage-metering](20-usage-metering.md)                 | Two-mode metering + aggregation pipeline      |
+| 21  | [self-hosting](21-self-hosting.md)                     | Quickstart, backups, restore runbooks         |
+| 22  | [production-hardening](22-production-hardening.md)     | Env validation, secret rotation, surface area |
 
 ## Three planes
 

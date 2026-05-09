@@ -38,20 +38,29 @@ import { authRoutes } from './modules/auth/routes.js';
 import { healthRoutes } from './modules/health/routes.js';
 import { liveRoutes } from './modules/live/routes.js';
 import { metricsRoutes } from './modules/metrics/routes.js';
+import { onboardingRoutes } from './modules/onboarding/routes.js';
+import { configRoutes } from './modules/platform/config-routes.js';
+import { featureFlagsRoutes } from './modules/platform/feature-flags-routes.js';
+import { planRoutes, workspacePlanRoutes } from './modules/platform/plan-routes.js';
+import { syncPlanCatalog } from './modules/platform/plan-sync.js';
 import { projectsRoutes } from './modules/projects/routes.js';
 import { buildLivekitWebhookRoutes } from './modules/recordings/livekit-webhook.js';
 import { recordingsRoutes } from './modules/recordings/routes.js';
 import { RecordingService } from './modules/recordings/service.js';
 import { S3StorageDriver, type StorageDriver } from './modules/recordings/storage.js';
 import { roomsRoutes } from './modules/rooms/routes.js';
+import { usageRoutes } from './modules/usage/routes.js';
 import { webhooksRoutes } from './modules/webhooks/routes.js';
 import { adminAuthPlugin } from './modules/admin/auth.js';
 import { authApiKeyPlugin } from './plugins/auth-apikey.js';
 import { authSessionPlugin } from './plugins/auth-session.js';
 import { correlationPlugin } from './plugins/correlation.js';
+import { entitlementsPlugin } from './plugins/entitlements.js';
 import { openapiPlugin } from './plugins/openapi.js';
+import { quotasPlugin } from './plugins/quotas.js';
 import { roomAccessPlugin } from './plugins/room-access.js';
 import { scopesPlugin } from './plugins/scopes.js';
+import { usagePlugin } from './plugins/usage.js';
 
 declare module 'fastify' {
   interface FastifyInstance {
@@ -170,6 +179,12 @@ export async function buildApp(env: Env) {
   await app.register(authSessionPlugin);
   await app.register(authApiKeyPlugin);
   await app.register(adminAuthPlugin);
+  await app.register(entitlementsPlugin);
+  await app.register(usagePlugin);
+  await app.register(quotasPlugin);
+
+  // Idempotent plan catalog sync — keeps core.plans aligned with the in-code catalog.
+  await syncPlanCatalog(db, logger);
 
   // Static operator console (served from this same Fastify instance).
   const here = path.dirname(fileURLToPath(import.meta.url));
@@ -212,6 +227,12 @@ export async function buildApp(env: Env) {
   await app.register(liveRoutes, { prefix: '/v1/rooms' });
   await app.register(recordingsRoutes, { prefix: '/v1/recordings' });
   await app.register(adminRoutes, { prefix: '/v1/admin' });
+  await app.register(planRoutes, { prefix: '/v1' });
+  await app.register(workspacePlanRoutes, { prefix: '/v1/workspaces' });
+  await app.register(featureFlagsRoutes, { prefix: '/v1/workspaces' });
+  await app.register(configRoutes, { prefix: '/v1/workspaces' });
+  await app.register(usageRoutes, { prefix: '/v1/workspaces' });
+  await app.register(onboardingRoutes, { prefix: '/v1/onboarding' });
   await app.register(
     buildLivekitWebhookRoutes({
       apiKey: env.LIVEKIT_API_KEY,

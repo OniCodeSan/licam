@@ -5,7 +5,12 @@ COMPOSE := docker compose --project-directory . \
 	-f infrastructure/compose/docker-compose.yml \
 	-f infrastructure/compose/docker-compose.dev.yml
 
-.PHONY: help dev up down logs ps build rebuild exec sh psql redis-cli migrate db-generate db-studio clean nuke
+COMPOSE_PROD := docker compose --project-directory . \
+	--env-file .env.production \
+	-f infrastructure/compose/docker-compose.yml \
+	-f infrastructure/compose/docker-compose.prod.yml
+
+.PHONY: help dev up down logs ps build rebuild exec sh psql redis-cli migrate db-generate db-studio clean nuke prod-bootstrap prod-up prod-down prod-logs prod-build
 
 help:
 	@echo "Aurora Realtime — make targets"
@@ -26,6 +31,12 @@ help:
 	@echo "  make db-studio         launch Drizzle Studio"
 	@echo "  make clean             stop and remove volumes"
 	@echo "  make nuke              clean + prune images"
+	@echo "  --- production self-hosted ---"
+	@echo "  make prod-bootstrap    one-shot installer (env, secrets, migrations, services)"
+	@echo "  make prod-up           start the production overlay"
+	@echo "  make prod-down         stop the production overlay"
+	@echo "  make prod-logs         tail prod logs"
+	@echo "  make prod-build        rebuild prod images"
 
 dev: up
 up:
@@ -84,3 +95,24 @@ clean:
 
 nuke: clean
 	docker system prune -f
+
+prod-bootstrap:
+	./scripts/install/bootstrap.sh
+
+prod-up:
+	@test -f .env.production || (echo "Missing .env.production — run scripts/install/bootstrap.sh" && exit 1)
+	$(COMPOSE_PROD) up -d
+	@$(COMPOSE_PROD) ps
+
+prod-down:
+	$(COMPOSE_PROD) down
+
+prod-logs:
+ifdef SERVICE
+	$(COMPOSE_PROD) logs -f $(SERVICE)
+else
+	$(COMPOSE_PROD) logs -f
+endif
+
+prod-build:
+	$(COMPOSE_PROD) build

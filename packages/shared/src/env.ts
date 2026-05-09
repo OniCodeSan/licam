@@ -37,7 +37,7 @@ export const envSchema = z.object({
     .optional()
     .or(z.literal('').transform(() => undefined)),
 
-  WORKER_QUEUES: z.string().default('recordings,webhooks,analytics,moderation,reaper'),
+  WORKER_QUEUES: z.string().default('recordings,webhooks,analytics,moderation,reaper,usage'),
 });
 
 export type Env = z.infer<typeof envSchema>;

@@ -1,3 +1,4 @@
+export * from './entitlements.js';
 export * from './env.js';
 export * from './errors.js';
 export * from './event-bus.js';
@@ -6,3 +7,6 @@ export * from './events.js';
 export * from './idempotency.js';
 export * from './logger.js';
 export * from './metrics.js';
+export * from './plan-catalog.js';
+export * from './production-env.js';
+export * from './usage-metrics.js';

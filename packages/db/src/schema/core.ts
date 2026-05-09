@@ -9,6 +9,7 @@
 import { sql } from 'drizzle-orm';
 import {
   bigint,
+  bigserial,
   boolean,
   index,
   integer,
@@ -347,6 +348,144 @@ export const webhookDeliveries = core.table(
     statusIdx: index('webhook_deliveries_status_idx').on(t.status),
   }),
 );
+
+// ---------- Plans ----------
+// The plan KEY references entries in the in-code catalog
+// (packages/shared/src/plan-catalog.ts). The DB row exists so workspace_plans
+// can FK to it and so admin tooling can list active plans.
+export const plans = core.table('plans', {
+  key: text('key').primaryKey(),
+  name: text('name').notNull(),
+  tier: text('tier').notNull().default('free'),
+  isPublic: boolean('is_public').notNull().default(true),
+  metadata: jsonb('metadata')
+    .notNull()
+    .default(sql`'{}'::jsonb`),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+// ---------- Workspace plans ----------
+export const workspacePlans = core.table(
+  'workspace_plans',
+  {
+    workspaceId: uuid('workspace_id')
+      .primaryKey()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    planKey: text('plan_key')
+      .notNull()
+      .references(() => plans.key),
+    status: text('status').notNull().default('active'),
+    startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
+    endsAt: timestamp('ends_at', { withTimezone: true }),
+    trialEndsAt: timestamp('trial_ends_at', { withTimezone: true }),
+    metadata: jsonb('metadata')
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    statusIdx: index('workspace_plans_status_idx').on(t.status),
+  }),
+);
+
+// ---------- Feature flags ----------
+// Workspace-scoped overrides on top of plan-derived defaults.
+export const featureFlags = core.table(
+  'feature_flags',
+  {
+    id: uuid('id')
+      .primaryKey()
+      .default(sql`gen_random_uuid()`),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    key: text('key').notNull(),
+    enabled: boolean('enabled').notNull().default(true),
+    value: jsonb('value'),
+    reason: text('reason'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    workspaceKeyUnique: uniqueIndex('feature_flags_workspace_key_idx').on(t.workspaceId, t.key),
+  }),
+);
+
+// ---------- Usage events ----------
+// Append-only metered events. One row per metered occurrence (or per
+// aggregation bucket). `event_id` lets emitters dedupe at the source.
+export const usageEvents = core.table(
+  'usage_events',
+  {
+    id: bigserial('id', { mode: 'number' }).primaryKey(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    projectId: uuid('project_id').references(() => projects.id, { onDelete: 'set null' }),
+    metric: text('metric').notNull(),
+    quantity: bigint('quantity', { mode: 'number' }).notNull().default(1),
+    eventId: text('event_id'),
+    occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull().defaultNow(),
+    metadata: jsonb('metadata')
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+  },
+  (t) => ({
+    workspaceTimeIdx: index('usage_events_workspace_time_idx').on(
+      t.workspaceId,
+      t.metric,
+      t.occurredAt,
+    ),
+    dedupIdx: uniqueIndex('usage_events_dedup_idx')
+      .on(t.workspaceId, t.metric, t.eventId)
+      .where(sql`${t.eventId} IS NOT NULL`),
+  }),
+);
+
+// ---------- Usage aggregates ----------
+// Pre-computed rollups. Quota checks read from here (point-lookup).
+export const usageAggregates = core.table(
+  'usage_aggregates',
+  {
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    metric: text('metric').notNull(),
+    period: text('period').notNull(), // 'day' | 'month'
+    bucketStart: timestamp('bucket_start', { withTimezone: true }).notNull(),
+    quantity: bigint('quantity', { mode: 'number' }).notNull().default(0),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    pk: primaryKey({ columns: [t.workspaceId, t.metric, t.period, t.bucketStart] }),
+    metricBucketIdx: index('usage_aggregates_metric_bucket_idx').on(t.metric, t.bucketStart),
+  }),
+);
+
+// ---------- Workspace configs ----------
+export const workspaceConfigs = core.table('workspace_configs', {
+  workspaceId: uuid('workspace_id')
+    .primaryKey()
+    .references(() => workspaces.id, { onDelete: 'cascade' }),
+  branding: jsonb('branding')
+    .notNull()
+    .default(sql`'{}'::jsonb`),
+  embed: jsonb('embed')
+    .notNull()
+    .default(sql`'{}'::jsonb`),
+  allowedOrigins: text('allowed_origins')
+    .array()
+    .notNull()
+    .default(sql`ARRAY[]::text[]`),
+  embedTokenTtlSeconds: integer('embed_token_ttl_seconds').notNull().default(300),
+  sessionTokenTtlSeconds: integer('session_token_ttl_seconds').notNull().default(43200),
+  webhookSigningVersion: text('webhook_signing_version').notNull().default('v1'),
+  metadata: jsonb('metadata')
+    .notNull()
+    .default(sql`'{}'::jsonb`),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+});
 
 // ---------- Webhook endpoints ----------
 export const webhookEndpoints = core.table(
