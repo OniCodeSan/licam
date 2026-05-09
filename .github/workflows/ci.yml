@@ -1,0 +1,81 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: '20'
+  PNPM_VERSION: '9.12.0'
+
+jobs:
+  # ------------------------------------------------------------
+  # Static checks: format, lint, typecheck, unit tests, build.
+  # Single job — most checks share the same install + cache.
+  # ------------------------------------------------------------
+  static:
+    name: lint · typecheck · test · build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Format check
+        run: pnpm format:check
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Unit tests
+        run: pnpm test
+
+      - name: Build
+        run: pnpm build
+
+  # ------------------------------------------------------------
+  # Validate the Docker stack: configs parse, images build.
+  # We don't run the stack here — that comes in a later e2e job.
+  # ------------------------------------------------------------
+  docker:
+    name: docker compose · build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Prepare .env from example
+        run: cp .env.example .env
+
+      - name: Validate compose configuration
+        run: |
+          docker compose --project-directory . \
+            -f infrastructure/compose/docker-compose.yml \
+            -f infrastructure/compose/docker-compose.dev.yml \
+            config -q
+
+      - name: Build images
+        run: |
+          docker compose --project-directory . \
+            -f infrastructure/compose/docker-compose.yml \
+            build api worker dashboard viewer embed
