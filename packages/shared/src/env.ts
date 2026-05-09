@@ -1,30 +1,58 @@
+/**
+ * Strict env validation with three tiers:
+ *
+ *   REQUIRED  — must be set; no sensible default exists
+ *   OPTIONAL  — has a default that works for self-hosted single-host
+ *   ADVANCED  — knobs nobody should touch on day one (worker tuning, TTLs)
+ *
+ * In `NODE_ENV=development`, missing secrets get auto-generated. In
+ * `production`, missing required values are fatal with a remediation block
+ * (see `production-env.ts` for the additional production guardrails).
+ *
+ * Add new keys to the schema below — never `process.env.X` directly in
+ * service code. The plug-and-play story depends on this single source of
+ * truth.
+ */
+import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 
-/**
- * Strict env validation. Every service calls `loadEnv()` at startup;
- * a single missing/invalid var fails fast with a readable error.
- *
- * Add new keys to the schema below — never `process.env.X` directly in service code.
- */
-export const envSchema = z.object({
+/** 32 random bytes, base64url-encoded — strong enough for HMAC keys. */
+function autoSecret(): string {
+  return randomBytes(32).toString('base64url');
+}
+
+const innerSchema = z.object({
+  // ------------------------------------------------------------------ core
   NODE_ENV: z.enum(['development', 'staging', 'production', 'test']).default('development'),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
 
-  DATABASE_URL: z.string().url(),
-  REDIS_URL: z.string().url(),
+  // ------------------------------------------------------------ infrastructure
+  // Defaults assume the bundled docker-compose stack. Override when pointing
+  // at a real Postgres / Redis / S3.
+  DATABASE_URL: z.string().url().default('postgres://aurora:aurora_dev@postgres:5432/aurora'),
+  REDIS_URL: z.string().url().default('redis://redis:6379'),
 
-  LIVEKIT_URL: z.string().url(),
-  LIVEKIT_API_KEY: z.string().min(1),
-  LIVEKIT_API_SECRET: z.string().min(16),
+  // ------------------------------------------------------------------ media
+  LIVEKIT_URL: z.string().url().default('ws://livekit:7880'),
+  LIVEKIT_API_KEY: z.string().min(1).default('devkey'),
+  // Optional at parse time; we fill in below based on NODE_ENV.
+  LIVEKIT_API_SECRET: z.string().min(16, 'LIVEKIT_API_SECRET must be at least 16 chars').optional(),
 
-  S3_ENDPOINT: z.string().url(),
-  S3_REGION: z.string().min(1),
-  S3_ACCESS_KEY: z.string().min(1),
-  S3_SECRET_KEY: z.string().min(1),
-  S3_BUCKET: z.string().min(1),
+  // ------------------------------------------------------------------- s3
+  S3_ENDPOINT: z.string().url().default('http://minio:9000'),
+  S3_REGION: z.string().min(1).default('us-east-1'),
+  S3_ACCESS_KEY: z.string().min(1).default('minioadmin'),
+  S3_SECRET_KEY: z.string().min(1).default('minioadmin'),
+  S3_BUCKET: z.string().min(1).default('aurora-recordings'),
 
+  // ------------------------------------------------------------------- api
   API_PORT: z.coerce.number().int().positive().default(3000),
-  JWT_SECRET: z.string().min(16, 'JWT_SECRET must be at least 16 chars'),
+  /** The hostname customers will reach Aurora at. Used to build embed URLs. */
+  AURORA_DOMAIN: z.string().min(1).default('localhost'),
+
+  // ------------------------------------------------------------- secrets
+  // Optional at parse time; auto-generated in development if missing.
+  JWT_SECRET: z.string().min(16, 'JWT_SECRET must be at least 16 chars').optional(),
 
   /**
    * Operator-console shared key. Disable admin endpoints by leaving this
@@ -37,18 +65,109 @@ export const envSchema = z.object({
     .optional()
     .or(z.literal('').transform(() => undefined)),
 
+  // ----------------------------------------------------------- worker
   WORKER_QUEUES: z.string().default('recordings,webhooks,analytics,moderation,reaper,usage'),
+
+  // ------------------------------------------------ first-run handoff
+  /** Path inside the api/dashboard container where bootstrap drops .demo.json. */
+  AURORA_DEMO_STATE: z.string().default('/shared/.demo.json'),
 });
 
-export type Env = z.infer<typeof envSchema>;
+type ParsedEnv = z.infer<typeof innerSchema>;
+
+/**
+ * Public Env type. JWT_SECRET and LIVEKIT_API_SECRET are guaranteed
+ * present after `loadEnv()` (auto-generated in dev, fatal in prod).
+ */
+export interface Env extends Omit<ParsedEnv, 'JWT_SECRET' | 'LIVEKIT_API_SECRET'> {
+  JWT_SECRET: string;
+  LIVEKIT_API_SECRET: string;
+}
+
+/**
+ * Categorisation for tooling (config validator, dashboard settings page,
+ * docs generator). The schema is the source of truth for SHAPE; this map
+ * is the source of truth for "must / may / advanced."
+ */
+export const ENV_TIERS: Record<keyof Env, 'required' | 'optional' | 'advanced'> = {
+  // optional (the user may override)
+  NODE_ENV: 'optional',
+  LOG_LEVEL: 'optional',
+  DATABASE_URL: 'optional',
+  REDIS_URL: 'optional',
+  LIVEKIT_URL: 'optional',
+  LIVEKIT_API_KEY: 'optional',
+  LIVEKIT_API_SECRET: 'optional',
+  S3_ENDPOINT: 'optional',
+  S3_REGION: 'optional',
+  S3_ACCESS_KEY: 'optional',
+  S3_SECRET_KEY: 'optional',
+  S3_BUCKET: 'optional',
+  API_PORT: 'optional',
+  AURORA_DOMAIN: 'optional',
+  JWT_SECRET: 'optional',
+  ADMIN_API_KEY: 'optional',
+
+  // advanced (don't touch on day 1)
+  WORKER_QUEUES: 'advanced',
+  AURORA_DEMO_STATE: 'advanced',
+};
+
+export interface LoadEnvResult {
+  env: Env;
+  /** Fields that fell back to dev-only auto-generation. */
+  autoGenerated: (keyof Env)[];
+}
 
 export function loadEnv(source: NodeJS.ProcessEnv = process.env): Env {
-  const parsed = envSchema.safeParse(source);
+  return loadEnvVerbose(source).env;
+}
+
+/** Same as `loadEnv()` but also reports which fields were auto-generated. */
+export function loadEnvVerbose(source: NodeJS.ProcessEnv = process.env): LoadEnvResult {
+  const parsed = innerSchema.safeParse(source);
   if (!parsed.success) {
     const issues = parsed.error.issues
       .map((i) => `  - ${i.path.join('.') || '(root)'}: ${i.message}`)
       .join('\n');
-    throw new Error(`Invalid environment configuration:\n${issues}`);
+    throw new Error(
+      `Invalid environment configuration:\n${issues}\n\n` +
+        `Hint: copy .env.example to .env and rerun. In development, most\n` +
+        `secrets are auto-generated — you only need to set values you want\n` +
+        `to override.`,
+    );
   }
-  return parsed.data;
+  const data = parsed.data;
+  const autoGenerated: (keyof Env)[] = [];
+
+  let jwtSecret = data.JWT_SECRET;
+  if (!jwtSecret) {
+    if (data.NODE_ENV !== 'production') {
+      jwtSecret = autoSecret();
+      autoGenerated.push('JWT_SECRET');
+    } else {
+      throw new Error(
+        'JWT_SECRET is required in production.\n' +
+          '  → Generate one:   openssl rand -base64 32\n' +
+          '  → Then set:       JWT_SECRET=<value>',
+      );
+    }
+  }
+
+  let livekitSecret = data.LIVEKIT_API_SECRET;
+  if (!livekitSecret) {
+    if (data.NODE_ENV !== 'production') {
+      // Use the dev default that matches infrastructure/livekit/livekit.yaml.
+      livekitSecret = 'secret_secret_secret_secret_secret_';
+    } else {
+      throw new Error(
+        'LIVEKIT_API_SECRET is required in production.\n' +
+          '  → Generate one:   openssl rand -hex 32\n' +
+          '  → Then set:       LIVEKIT_API_SECRET=<value>',
+      );
+    }
+  }
+
+  const env: Env = { ...data, JWT_SECRET: jwtSecret, LIVEKIT_API_SECRET: livekitSecret };
+  return { env, autoGenerated };
 }

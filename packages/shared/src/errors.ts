@@ -16,6 +16,15 @@ export interface SerializedError {
   details?: unknown;
   requestId?: string;
   correlationId?: string;
+  /**
+   * Actionable remediation block (when the error has a known recipe).
+   * Dashboards / inspector UIs render `commands` as copy-clickable.
+   */
+  remediation?: {
+    summary: string;
+    commands?: string[];
+    docsUrl?: string;
+  };
 }
 
 export class AuroraError extends Error {
@@ -81,6 +90,8 @@ export interface SerializeContext {
   exposeInternal?: boolean;
 }
 
+import { remediationFor } from './remediation.js';
+
 export function serializeError(err: unknown, ctx: SerializeContext = {}): SerializedError {
   if (err instanceof AuroraError) {
     return {
@@ -90,6 +101,7 @@ export function serializeError(err: unknown, ctx: SerializeContext = {}): Serial
       details: err.details,
       requestId: ctx.requestId,
       correlationId: ctx.correlationId,
+      remediation: remediationFor(err.code),
     };
   }
   // Fastify-style errors carry statusCode.
@@ -101,6 +113,7 @@ export function serializeError(err: unknown, ctx: SerializeContext = {}): Serial
       statusCode: e.statusCode,
       requestId: ctx.requestId,
       correlationId: ctx.correlationId,
+      remediation: remediationFor(e.code),
     };
   }
   return {

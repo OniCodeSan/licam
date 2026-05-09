@@ -49,6 +49,8 @@ import { recordingsRoutes } from './modules/recordings/routes.js';
 import { RecordingService } from './modules/recordings/service.js';
 import { S3StorageDriver, type StorageDriver } from './modules/recordings/storage.js';
 import { roomsRoutes } from './modules/rooms/routes.js';
+import { firstRunRoutes } from './modules/system/first-run-routes.js';
+import { systemStatusRoutes } from './modules/system/status-routes.js';
 import { usageRoutes } from './modules/usage/routes.js';
 import { webhooksRoutes } from './modules/webhooks/routes.js';
 import { adminAuthPlugin } from './modules/admin/auth.js';
@@ -218,6 +220,8 @@ export async function buildApp(env: Env) {
 
   // ---------- Routes ----------
   await app.register(healthRoutes);
+  await app.register(systemStatusRoutes);
+  await app.register(firstRunRoutes);
   await app.register(metricsRoutes);
   await app.register(authRoutes, { prefix: '/v1/auth' });
   await app.register(projectsRoutes, { prefix: '/v1/projects' });

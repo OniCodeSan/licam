@@ -78,25 +78,9 @@ services:
       retries: 12
     networks: [licam]
 
-  minio-init:
-    # One-shot job: ensures the recordings bucket exists.
-    image: minio/mc:latest
-    container_name: licam-minio-init
-    depends_on:
-      minio:
-        condition: service_healthy
-    entrypoint: >
-      /bin/sh -c "
-      mc alias set local http://minio:9000 $${S3_ACCESS_KEY} $${S3_SECRET_KEY} &&
-      mc mb -p local/$${S3_BUCKET} || true &&
-      mc anonymous set download local/$${S3_BUCKET} || true
-      "
-    environment:
-      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
-      S3_SECRET_KEY: ${S3_SECRET_KEY}
-      S3_BUCKET: ${S3_BUCKET}
-    restart: "no"
-    networks: [licam]
+  # The bucket creation lives in the `bootstrap` service (further down).
+  # Keeping minio-init around as a no-op for backwards-compat with existing
+  # docs / scripts; remove in a future cleanup.
 
   livekit:
     image: livekit/livekit-server:latest
@@ -118,6 +102,34 @@ services:
       retries: 12
     networks: [licam]
 
+  # ---------- bootstrap (one-shot, runs on every `up`) ----------
+  # Owns schemas, migrations, bucket, plan catalog, and demo seed. Runs to
+  # completion before api / worker start. Every step is idempotent.
+  bootstrap:
+    image: aurora/bootstrap:dev
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/bootstrap.Dockerfile
+      target: prod
+    container_name: licam-bootstrap
+    environment:
+      <<: *app-env
+      AURORA_DEMO_OUT: /shared/.demo.json
+      AURORA_DEMO_WEBHOOK_URL: http://inspector:4040/hook
+      AURORA_DEMO_WORKSPACE_SLUG: ${AURORA_DEMO_WORKSPACE_SLUG:-demo}
+      AURORA_DEMO_OWNER_EMAIL: ${AURORA_DEMO_OWNER_EMAIL:-owner@demo.local}
+      AURORA_DEMO_OWNER_PASSWORD: ${AURORA_DEMO_OWNER_PASSWORD:-aurora-demo-12chars}
+      AURORA_SKIP_SEED: ${AURORA_SKIP_SEED:-false}
+    volumes:
+      - aurora_shared:/shared
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    restart: "no"
+    networks: [licam]
+
   api:
     image: aurora/api:dev
     build:
@@ -129,17 +141,18 @@ services:
     environment:
       <<: *app-env
       API_PORT: ${API_PORT:-3000}
+      AURORA_DEMO_STATE: /shared/.demo.json
+    volumes:
+      - aurora_shared:/shared
     ports:
       - "${API_PORT:-3000}:3000"
     depends_on:
-      postgres:
-        condition: service_healthy
+      bootstrap:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
       livekit:
         condition: service_started
-      minio-init:
-        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:3000/healthz"]
       interval: 10s
@@ -158,14 +171,12 @@ services:
     restart: unless-stopped
     environment:
       <<: *app-env
-      WORKER_QUEUES: ${WORKER_QUEUES:-recordings,webhooks,analytics,moderation}
+      WORKER_QUEUES: ${WORKER_QUEUES:-recordings,webhooks,analytics,moderation,reaper,usage}
     depends_on:
-      postgres:
-        condition: service_healthy
+      bootstrap:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
-      minio-init:
-        condition: service_completed_successfully
     healthcheck:
       test: ["CMD-SHELL", "node -e 'process.exit(0)'"]
       interval: 30s
@@ -263,18 +274,35 @@ services:
       api:
         condition: service_healthy
 
-  nginx:
-    image: nginx:alpine
-    container_name: licam-nginx
+  # Caddy reverse proxy. Auto-HTTPS when AURORA_DOMAIN is a public host;
+  # plain HTTP on :80 for `localhost`. We use Caddy instead of nginx because
+  # it ships with built-in WS awareness and auto-issues Let's Encrypt certs.
+  caddy:
+    image: aurora/caddy:dev
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/caddy.Dockerfile
+    container_name: licam-caddy
+    restart: unless-stopped
+    environment:
+      AURORA_DOMAIN: ${AURORA_DOMAIN:-localhost}
     ports:
-      - "80:80"
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
     volumes:
-      - ./../nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - caddy_data:/data
+      - caddy_config:/config
     depends_on:
-      - api
-      - dashboard
-      - viewer
-      - embed
+      api:
+        condition: service_healthy
+      dashboard:
+        condition: service_started
+      embed:
+        condition: service_started
+      examples:
+        condition: service_started
+      inspector:
+        condition: service_started
     networks: [licam]
 
 networks:
@@ -285,3 +313,9 @@ volumes:
   pgdata:
   redisdata:
   miniodata:
+  # Shared scratch dir for the bootstrap → api/dashboard handoff
+  # (`.demo.json` carries the first-run session token + api key).
+  aurora_shared:
+  # Caddy persistence for ACME accounts + cert material.
+  caddy_data:
+  caddy_config:

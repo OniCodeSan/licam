@@ -138,7 +138,14 @@ void preflight().catch((err) => {
 
 const heartbeat = setInterval(() => {
   log.debug({ snapshot: queueMetrics.snapshot() }, 'heartbeat');
-}, 60_000);
+  // Stamp a Redis key so the api's /system/status can verify the worker
+  // is alive (no extra ports / IPC needed).
+  redis
+    .set('aurora:worker:heartbeat', String(Date.now()), 'EX', 120)
+    .catch((err) => log.warn({ err }, 'heartbeat key set failed'));
+}, 30_000);
+// Stamp once immediately so /system/status doesn't have to wait 30s.
+redis.set('aurora:worker:heartbeat', String(Date.now()), 'EX', 120).catch(() => {});
 
 async function shutdown(signal: string) {
   log.info({ signal }, 'shutting down');

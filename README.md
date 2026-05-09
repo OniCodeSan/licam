@@ -2,21 +2,21 @@
 
 > **Embedded realtime infrastructure for business applications.**
 >
-> The control plane around LiveKit + Postgres + Redis + S3 — for SaaS, LMS,
-> communities, ecommerce, and enterprise teams that need realtime as a
-> dependable building block, not a creator-tools playground.
+> A complete realtime runtime: events, presence, chat, recordings, webhooks,
+> replay, observability. Bundled media engine, bundled storage, bundled queue.
+> One command to deploy.
 
-Aurora is **not**:
+Aurora is **not** a gaming platform, a Twitch clone, or a Discord clone. It's
+the load-bearing piece you ship behind your product so customer sessions, live
+operations, classroom interactions, and team collaboration have a contract.
 
-- a gaming platform
-- a Twitch or Discord clone
-- a social network
+```sh
+git clone https://github.com/OniCodeSan/licam.git aurora && cd aurora
+make up
+# open http://localhost:5173 — already logged into a demo workspace
+```
 
-Aurora is the load-bearing piece you ship behind your product so that customer
-sessions, live operations, classroom interactions, and team collaboration
-have a contract: events, durability, replay, recordings, webhooks.
-
-Three deployment modes, one codebase: see [docs/architecture/18-deployment-modes.md](docs/architecture/18-deployment-modes.md).
+Three deployment modes, one codebase: see [docs/architecture/18-deployment-modes.md](docs/architecture/18-deployment-modes.md). Full plug-and-play story in [docs/portal/one-command-deploy.md](docs/portal/one-command-deploy.md).
 
 ---
 

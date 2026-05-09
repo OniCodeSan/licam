@@ -30,9 +30,22 @@ describe('loadEnv', () => {
     expect(() => loadEnv({ ...validEnv, JWT_SECRET: 'short' })).toThrow(/JWT_SECRET/);
   });
 
-  it('throws when DATABASE_URL is missing', () => {
+  it('falls back to the bundled-stack default when DATABASE_URL is missing', () => {
     const { DATABASE_URL: _omit, ...rest } = validEnv;
-    expect(() => loadEnv(rest)).toThrow(/DATABASE_URL/);
+    const env = loadEnv(rest);
+    expect(env.DATABASE_URL).toMatch(/^postgres:\/\//);
+  });
+
+  it('auto-generates JWT_SECRET in development when missing', () => {
+    const { JWT_SECRET: _omit, ...rest } = validEnv;
+    const env = loadEnv(rest);
+    expect(env.JWT_SECRET).toBeDefined();
+    expect(env.JWT_SECRET.length).toBeGreaterThan(20);
+  });
+
+  it('refuses to start in production with no JWT_SECRET', () => {
+    const { JWT_SECRET: _omit, ...rest } = validEnv;
+    expect(() => loadEnv({ ...rest, NODE_ENV: 'production' })).toThrow(/JWT_SECRET is required/);
   });
 
   it('rejects non-URL DATABASE_URL', () => {

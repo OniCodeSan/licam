@@ -17,10 +17,16 @@ COMPOSE_PROD := docker compose --project-directory . \
 	-f infrastructure/compose/docker-compose.yml \
 	-f infrastructure/compose/docker-compose.prod.yml
 
-.PHONY: help dev up down logs ps build rebuild exec sh psql redis-cli migrate db-generate db-studio clean nuke prod-bootstrap prod-up prod-down prod-logs prod-build demo demo-activity demo-stop dev-up dev-down
+.PHONY: help dev up down logs ps build rebuild exec sh psql redis-cli migrate db-generate db-studio clean nuke prod-bootstrap prod-up prod-down prod-logs prod-build demo demo-activity demo-stop dev-up dev-down install doctor reset preset
 
 help:
 	@echo "Aurora Realtime — make targets"
+	@echo "  --- plug & play ---"
+	@echo "  make install           one-shot setup: env + build + up + first-run report"
+	@echo "  make doctor            healthcheck the running stack + remediations"
+	@echo "  make reset             stop + drop volumes + .demo.json (full clean slate)"
+	@echo "  make preset NAME=dev   swap .env to a preset (dev|staging|production)"
+	@echo "  --- regular ops ---"
 	@echo "  make dev               start the full stack (detached)"
 	@echo "  make up                alias for dev"
 	@echo "  make down              stop the stack"
@@ -52,9 +58,32 @@ help:
 	@echo "  make prod-logs         tail prod logs"
 	@echo "  make prod-build        rebuild prod images"
 
+install:
+	@./scripts/install/curl-installer.sh
+
+doctor:
+	@echo "=== licam stack ==="
+	@$(COMPOSE) ps 2>/dev/null || true
+	@echo
+	@echo "=== /system/status ==="
+	@curl -fsS http://localhost:3000/system/status 2>/dev/null | head -200 || echo "api unreachable"
+
+reset:
+	$(COMPOSE) down -v
+	rm -f .demo.json
+	@echo "✓ stack stopped, volumes dropped, .demo.json removed"
+
+# usage: make preset NAME=dev|staging|production
+preset:
+	@./scripts/install/use-preset.sh $(NAME)
+
 dev: up
 up:
-	@test -f .env || (echo "Missing .env — copy from .env.example" && exit 1)
+	@if [ ! -f .env ]; then \
+	  echo "no .env — bootstrapping with the dev preset"; \
+	  cp scripts/install/presets/dev.env .env; \
+	  chmod 600 .env; \
+	fi
 	$(COMPOSE) up -d
 	@$(COMPOSE) ps
 

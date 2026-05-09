@@ -16,9 +16,11 @@ const baseEnv: Env = {
   S3_SECRET_KEY: 'b',
   S3_BUCKET: 'rec',
   API_PORT: 3000,
+  AURORA_DOMAIN: 'app.example.com',
   JWT_SECRET: 'x'.repeat(40),
   ADMIN_API_KEY: 'x'.repeat(40),
   WORKER_QUEUES: 'a,b',
+  AURORA_DEMO_STATE: '/tmp/.demo.json',
 };
 
 describe('validateProductionEnv', () => {

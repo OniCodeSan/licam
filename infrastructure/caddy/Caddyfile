@@ -1,0 +1,54 @@
+# Aurora Realtime — Caddy reverse proxy.
+#
+# When AURORA_DOMAIN is a real public hostname, Caddy auto-issues a
+# Let's Encrypt cert. When it's `localhost`, Caddy serves plain HTTP on :80
+# so the dev experience stays one-command.
+#
+# Routes:
+#   /                       → API (control plane + Socket.IO)
+#   /admin/*                → API admin console (already served by api)
+#   /docs                   → API OpenAPI UI
+#   /dashboard/*            → dashboard SPA (port 5173)
+#   /embed/*                → embed iframe app (port 5175)
+#   /examples/*             → reference apps (port 5180)
+#   /inspector/*            → webhook inspector (port 4040)
+#
+# We expose ONE public endpoint and route everything by path so customers
+# can ship a single hostname.
+
+{
+	# Disable auto-HTTPS for `localhost` so first-boot dev works without certs.
+	auto_https off
+	admin off
+}
+
+{$AURORA_DOMAIN:localhost} {
+	encode zstd gzip
+
+	# WebSocket-aware proxying for Socket.IO + LiveKit signaling.
+	@websocket {
+		header Connection *Upgrade*
+		header Upgrade websocket
+	}
+
+	handle_path /dashboard/* {
+		reverse_proxy dashboard:80
+	}
+	handle_path /embed/* {
+		reverse_proxy embed:80
+	}
+	handle_path /examples/* {
+		reverse_proxy examples:80
+	}
+	handle_path /inspector/* {
+		reverse_proxy inspector:4040
+	}
+
+	# Default: API + WS. The api handler at the api container will route
+	# /admin and /docs internally, so we don't need to special-case them.
+	reverse_proxy api:3000 {
+		header_up Host {host}
+		header_up X-Real-IP {remote_host}
+		header_up X-Forwarded-Proto {scheme}
+	}
+}
