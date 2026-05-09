@@ -15,8 +15,9 @@
  *   - Each reconnect calls TokenManager.acquire('reconnect') so the freshest
  *     token is always used.
  *   - Reconnects produce a NEW socket.id ⇒ a NEW connectionId on the server,
- *     which the gateway uses as the participant key. Multiple devices /
- *     reconnects coexist cleanly.
+ *     which the gateway uses as the participant key.
+ *   - Pending sendChat() calls are replayed on reconnect with the SAME
+ *     clientMessageId, so the server-side unique index dedupes.
  */
 import { io, type Socket } from 'socket.io-client';
 import { debug, registerInstance, setConstructorDebug } from './debug.js';
@@ -36,6 +37,40 @@ import type {
 const DEFAULT_HEARTBEAT_MS = 15_000;
 const DEFAULT_MAX_RECONNECT_MS = 30_000;
 const INITIAL_RECONNECT_MS = 250;
+const CHAT_ACK_TIMEOUT_MS = 10_000;
+
+interface PendingChat {
+  clientMessageId: string;
+  body: string;
+  metadata?: Record<string, unknown>;
+  resolve: (result: ChatSendResult) => void;
+  reject: (err: Error) => void;
+}
+
+export interface ChatSendOptions {
+  metadata?: Record<string, unknown>;
+  /**
+   * Emit a local optimistic `chat:new` event with `optimistic: true` so the
+   * UI can show the message before the server confirms. The canonical
+   * server-emitted `chat:new` arrives shortly after with a different
+   * messageId (the server-generated UUID). Reconcile via `chat:ack`.
+   */
+  optimistic?: boolean;
+  /** Override the auto-generated clientMessageId. Useful for tests / replay. */
+  clientMessageId?: string;
+}
+
+export interface ChatSendResult {
+  clientMessageId: string;
+  messageId: string;
+  status: 'visible' | 'hidden' | 'deleted';
+  createdAt: string;
+  duplicate: boolean;
+}
+
+export interface MuteOptions {
+  reason?: string;
+}
 
 export class AuroraRoom {
   readonly roomId: string;
@@ -54,6 +89,8 @@ export class AuroraRoom {
   private readonly tokenManager: TokenManager;
   private readonly unregisterDebugInstance: () => void;
   private serverHeartbeatHint: number | undefined;
+  /** Sends that haven't been acked yet. Replayed on reconnect. */
+  private readonly pendingChats = new Map<string, PendingChat>();
 
   constructor(opts: AuroraRoomOptions) {
     this.roomId = opts.roomId;
@@ -90,35 +127,27 @@ export class AuroraRoom {
     this.unregisterDebugInstance = registerInstance(`room:${this.roomId}`, this);
   }
 
-  /** Subscribe to a typed event. Returns an unsubscribe function. */
   on<E extends AuroraEventName>(event: E, listener: Listener<E>): () => void {
     return this.emitter.on(event, listener);
   }
-
   off<E extends AuroraEventName>(event: E, listener: Listener<E>): void {
     this.emitter.off(event, listener);
   }
-
   once<E extends AuroraEventName>(event: E, listener: Listener<E>): () => void {
     return this.emitter.once(event, listener);
   }
 
-  /** Current connection state. */
   get state(): ConnectionState {
     return this.currentState;
   }
 
-  /** Connect (or reconnect). Resolves once the server emits `connected`. */
   async connect(): Promise<void> {
     if (this.destroyed) throw new Error('AuroraRoom has been destroyed');
-    if (this.currentState === 'connected' || this.currentState === 'connecting') {
-      return;
-    }
+    if (this.currentState === 'connected' || this.currentState === 'connecting') return;
     this.setState('connecting');
     await this.attachSocket('initial');
   }
 
-  /** Clean disconnect. The server treats this as `viewer.left { reason: 'left' }`. */
   disconnect(): void {
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
@@ -132,16 +161,102 @@ export class AuroraRoom {
     this.setState('disconnected');
   }
 
-  /** Permanent shutdown. Call this when the room instance is no longer needed. */
   destroy(): void {
     this.destroyed = true;
+    // Reject any pending chat sends so consumers don't await forever.
+    for (const p of this.pendingChats.values()) p.reject(new Error('room_destroyed'));
+    this.pendingChats.clear();
     this.disconnect();
     this.tokenManager.destroy();
     this.emitter.removeAll();
     this.unregisterDebugInstance();
   }
 
-  // ---------- internals ----------
+  // ----------------------------------------------------------------------
+  // Outbound interactions
+  // ----------------------------------------------------------------------
+
+  /**
+   * Send a chat message. Returns a Promise that resolves on server ack.
+   *
+   * Idempotent: each call generates (or accepts) a clientMessageId; replays
+   * with the same id collapse to one server-side row.
+   *
+   * Reconnect-safe: if disconnected when called, the message is queued and
+   * re-sent on the next connect with the same clientMessageId.
+   */
+  async sendChat(body: string, options: ChatSendOptions = {}): Promise<ChatSendResult> {
+    if (this.destroyed) throw new Error('AuroraRoom has been destroyed');
+    const clientMessageId = options.clientMessageId ?? randomId();
+
+    if (options.optimistic) {
+      this.emitter.emit('chat:new', {
+        messageId: clientMessageId,
+        identity: this.tokenManager.current()?.identity ?? 'self',
+        body,
+        metadata: options.metadata ?? {},
+        createdAt: new Date().toISOString(),
+        optimistic: true,
+        clientMessageId,
+      });
+    }
+
+    return new Promise<ChatSendResult>((resolve, reject) => {
+      const pending: PendingChat = {
+        clientMessageId,
+        body,
+        metadata: options.metadata,
+        resolve,
+        reject,
+      };
+      this.pendingChats.set(clientMessageId, pending);
+      if (this.socket?.connected) this.flushChat(pending);
+      // Otherwise: deferred until next connect (see flushPendingChats).
+    });
+  }
+
+  /**
+   * Send a reaction. Fire-and-forget: the server batches reactions per-room
+   * and broadcasts a `reaction:burst` to every member.
+   */
+  sendReaction(kind: string): void {
+    if (this.destroyed) return;
+    if (!this.socket?.connected) return; // reactions are ephemeral; don't queue
+    this.socket.emit('reaction:send', { kind });
+  }
+
+  /** Fire a heartbeat early (the SDK already runs an automatic heartbeat loop). */
+  sendHeartbeat(): void {
+    if (this.socket?.connected) this.socket.emit('presence:heartbeat');
+  }
+
+  /** Mute a participant. Requires moderator role. */
+  async mute(targetIdentity: string, options: MuteOptions = {}): Promise<void> {
+    return this.modCommand('moderation:mute', {
+      targetIdentity,
+      reason: options.reason,
+    });
+  }
+
+  /** Hide a chat message. Requires moderator role. */
+  async hideMessage(messageId: string, options: MuteOptions = {}): Promise<void> {
+    return this.modCommand('moderation:hide', {
+      messageId,
+      reason: options.reason,
+    });
+  }
+
+  /** Kick a participant out of the room. Requires moderator role. */
+  async kick(targetIdentity: string, options: MuteOptions = {}): Promise<{ kicked: number }> {
+    return this.modCommand<{ kicked: number }>('moderation:kick', {
+      targetIdentity,
+      reason: options.reason,
+    });
+  }
+
+  // ----------------------------------------------------------------------
+  // internals
+  // ----------------------------------------------------------------------
 
   private async attachSocket(reason: 'initial' | 'reconnect'): Promise<void> {
     let bundle: TokenBundle;
@@ -160,7 +275,7 @@ export class AuroraRoom {
     const socket = io(`${this.apiBase}/realtime`, {
       transports: ['websocket'],
       auth: { token: bundle.embedToken, roomId: this.roomId },
-      reconnection: false, // we drive reconnect ourselves so we can refresh the token
+      reconnection: false,
       timeout: 10_000,
     });
     this.socket = socket;
@@ -175,16 +290,12 @@ export class AuroraRoom {
       this.startHeartbeat();
       this.setState('connected');
       this.emitter.emit('connected', payload);
+      // Replay pending chats now that we're connected.
+      this.flushPendingChats();
     });
 
     socket.on('connect_error', (err: Error) => {
-      this.emitter.emit('error', {
-        code: 'connect_error',
-        message: err.message,
-        cause: err,
-      });
-      // connect_error doesn't always trigger 'disconnect' on socket.io-client;
-      // the socket is dead either way.
+      this.emitter.emit('error', { code: 'connect_error', message: err.message, cause: err });
       this.cleanupSocket();
       this.scheduleReconnect();
     });
@@ -212,7 +323,6 @@ export class AuroraRoom {
         this.emitter.emit('participant:left', p);
       },
     );
-    // Forward chat / reaction events that the gateway will emit in Phase 3+.
     socket.on('chat:new', (p: AuroraEventMap['chat:new']) => {
       this.emitter.emit('chat:new', p);
     });
@@ -221,6 +331,94 @@ export class AuroraRoom {
     });
     socket.on('reaction:burst', (p: AuroraEventMap['reaction:burst']) => {
       this.emitter.emit('reaction:burst', p);
+    });
+    socket.on('user:muted', (p: AuroraEventMap['user:muted']) => {
+      this.emitter.emit('user:muted', p);
+    });
+    socket.on('room:snapshot', (p: AuroraEventMap['room:snapshot']) => {
+      this.emitter.emit('room:snapshot', p);
+    });
+  }
+
+  private flushPendingChats(): void {
+    for (const pending of this.pendingChats.values()) this.flushChat(pending);
+  }
+
+  private flushChat(pending: PendingChat): void {
+    if (!this.socket?.connected) return;
+    const sock = this.socket;
+    const timer = setTimeout(() => {
+      // No ack came back in time; the message MIGHT have arrived. Leave it
+      // in the queue so a reconnect retries with the same clientMessageId.
+      this.emitter.emit('chat:ack', {
+        clientMessageId: pending.clientMessageId,
+        status: 'rejected',
+        error: { error: 'ack_timeout', message: 'no ack within ' + CHAT_ACK_TIMEOUT_MS + 'ms' },
+      });
+    }, CHAT_ACK_TIMEOUT_MS);
+
+    sock.emit(
+      'chat:send',
+      {
+        clientMessageId: pending.clientMessageId,
+        body: pending.body,
+        metadata: pending.metadata,
+      },
+      (resp: unknown) => {
+        clearTimeout(timer);
+        if (!resp || typeof resp !== 'object') {
+          pending.reject(new Error('malformed_ack'));
+          return;
+        }
+        const r = resp as {
+          ok?: boolean;
+          messageId?: string;
+          status?: 'visible' | 'hidden' | 'deleted';
+          createdAt?: string;
+          duplicate?: boolean;
+          error?: { error: string; message: string };
+        };
+        if (r.ok && r.messageId && r.status && r.createdAt) {
+          this.pendingChats.delete(pending.clientMessageId);
+          const result: ChatSendResult = {
+            clientMessageId: pending.clientMessageId,
+            messageId: r.messageId,
+            status: r.status,
+            createdAt: r.createdAt,
+            duplicate: Boolean(r.duplicate),
+          };
+          this.emitter.emit('chat:ack', {
+            clientMessageId: pending.clientMessageId,
+            messageId: r.messageId,
+            status: r.duplicate ? 'duplicate' : 'confirmed',
+          });
+          pending.resolve(result);
+          return;
+        }
+        // Server rejected — bubble up but DON'T retry. Application must decide.
+        this.pendingChats.delete(pending.clientMessageId);
+        this.emitter.emit('chat:ack', {
+          clientMessageId: pending.clientMessageId,
+          status: 'rejected',
+          error: r.error,
+        });
+        pending.reject(new Error(r.error?.error ?? 'chat_send_failed'));
+      },
+    );
+  }
+
+  private modCommand<T = void>(name: string, payload: Record<string, unknown>): Promise<T> {
+    if (this.destroyed) return Promise.reject(new Error('room_destroyed'));
+    if (!this.socket?.connected) return Promise.reject(new Error('not_connected'));
+    const sock = this.socket;
+    return new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('moderation_ack_timeout')), 5_000);
+      sock.emit(name, payload, (resp: unknown) => {
+        clearTimeout(timer);
+        const r = resp as { ok?: boolean; error?: { error: string; message: string } } & T;
+        if (r?.ok) resolve(r);
+        else reject(new Error(r?.error?.error ?? 'moderation_failed'));
+      });
     });
   }
 
@@ -248,7 +446,6 @@ export class AuroraRoom {
 
   private shouldReconnect(reason: string): boolean {
     if (this.destroyed || !this.autoReconnect) return false;
-    // Caller-initiated disconnects: never reconnect.
     if (reason === 'io client disconnect' || reason === 'client namespace disconnect') {
       return false;
     }
@@ -277,4 +474,17 @@ export class AuroraRoom {
     debug.log('room', `state=${next}`);
     this.emitter.emit('state:changed', { state: next });
   }
+}
+
+function randomId(): string {
+  // Prefer crypto.randomUUID where available; fall back to a 22-char base36
+  // string for older browsers (functionally collision-resistant for our scope).
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return (
+    Date.now().toString(36) +
+    Math.random().toString(36).slice(2, 12) +
+    Math.random().toString(36).slice(2, 12)
+  );
 }

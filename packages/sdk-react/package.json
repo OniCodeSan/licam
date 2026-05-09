@@ -38,13 +38,20 @@
     "clean": "rm -rf dist .turbo"
   },
   "peerDependencies": {
+    "livekit-client": ">=2.0.0",
     "react": ">=18"
+  },
+  "peerDependenciesMeta": {
+    "livekit-client": {
+      "optional": true
+    }
   },
   "dependencies": {
     "@aurora/sdk-js": "workspace:*"
   },
   "devDependencies": {
     "@types/react": "^18.3.12",
+    "livekit-client": "^2.7.5",
     "react": "^18.3.1",
     "tsup": "^8.3.5",
     "typescript": "^5.6.3"

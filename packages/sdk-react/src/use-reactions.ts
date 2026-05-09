@@ -1,16 +1,20 @@
 /**
- * useReactions — running counts of reaction kinds for the current room.
+ * useReactions — running counts of reaction kinds + a `send` function.
  *
- * Phase 2 ships the wire-up; the gateway emits `reaction:burst` starting
- * Phase 3. The hook returns a stable `Record<kind, count>` object that
- * accumulates over the room's lifetime.
+ * `send` is fire-and-forget. The server batches reactions per-room and
+ * broadcasts a coalesced `reaction:burst` to every connection.
  */
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAuroraRoomInstance } from './room-context.js';
 
 export type ReactionCounts = Record<string, number>;
 
-export function useReactions(): ReactionCounts {
+export interface UseReactionsResult {
+  counts: ReactionCounts;
+  send: (kind: string) => void;
+}
+
+export function useReactions(): UseReactionsResult {
   const room = useAuroraRoomInstance();
   const [counts, setCounts] = useState<ReactionCounts>({});
 
@@ -33,5 +37,7 @@ export function useReactions(): ReactionCounts {
     };
   }, [room]);
 
-  return counts;
+  const send = useCallback((kind: string) => room.sendReaction(kind), [room]);
+
+  return useMemo(() => ({ counts, send }), [counts, send]);
 }

@@ -78,6 +78,39 @@ room.destroy(); // permanent shutdown; releases timers + listeners
 room.state; // current ConnectionState
 ```
 
+### Outbound interactions
+
+```ts
+// Idempotent + reconnect-safe. If called while disconnected, the message is
+// queued and replays on the next connect with the same clientMessageId.
+const result = await room.sendChat('hello', { metadata: { reply_to: 'abc' } });
+// → { clientMessageId, messageId, status, createdAt, duplicate }
+
+// Optimistic local emission — fires `chat:new` with optimistic: true.
+await room.sendChat('hello', { optimistic: true });
+
+// Fire-and-forget. Server coalesces into reaction:burst broadcasts.
+room.sendReaction('fire');
+
+// The SDK already runs an automatic heartbeat loop; manual is rarely needed.
+room.sendHeartbeat();
+
+// Moderator actions (require host / co_host / moderator role).
+await room.mute('userA', { reason: 'spam' });
+await room.hideMessage(messageId, { reason: 'spam' });
+await room.kick('userA'); // → { kicked: number }
+```
+
+### Snapshot reconciliation
+
+The server emits `room:snapshot` on every (re)connect. Subscribe directly, or let the React hooks reconcile for you:
+
+```ts
+room.on('room:snapshot', ({ participants, recentMessages }) => {
+  // server-authoritative seed; replace local state.
+});
+```
+
 ### Reconnect behaviour
 
 - Auto-reconnect with exponential backoff (250 ms → `maxReconnectDelayMs`, default 30 s).
@@ -112,9 +145,24 @@ Either `new AuroraRoom({ debug: true })` or `window.__AURORA_DEBUG__ = true`. Ea
 </script>
 ```
 
-## What's NOT in Phase 2
+## Media (optional)
 
-- Outbound `room.sendChat(body)` / `room.sendReaction(kind)` — gateway accepts these starting Phase 3.
-- LiveKit media wiring — bring your own `livekit-client` import, or wait for `@aurora/sdk-js/media` (Phase 2.5).
+Aurora keeps the LiveKit dependency out of the core bundle. Opt in via the `/media` entry point:
+
+```ts
+import { Room } from 'livekit-client';
+import { AuroraRoom } from '@aurora/sdk-js';
+import { MediaAdapter } from '@aurora/sdk-js/media';
+
+const auroraRoom = new AuroraRoom({ apiBase, roomId, tokenProvider });
+const lkRoom = new Room();
+const media = new MediaAdapter(auroraRoom, lkRoom);
+await media.connect(livekitUrl, livekitToken);
+
+auroraRoom.on('media:connected', ({ livekitRoom }) => …);
+auroraRoom.on('track:published', ({ identity, kind }) => …);
+```
+
+`livekit-client` is an optional peer dependency — install it only if you import `@aurora/sdk-js/media`.
 
 See the [examples](../examples/) for end-to-end working integrations.

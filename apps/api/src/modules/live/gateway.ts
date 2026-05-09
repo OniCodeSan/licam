@@ -1,28 +1,26 @@
 /**
  * Socket.IO realtime gateway.
  *
- * One namespace `/realtime`. Clients connect with `auth: { token, roomId }`.
+ * Inbound events the gateway accepts:
+ *   - presence:heartbeat
+ *   - chat:send             { clientMessageId, body, metadata? }   ack: { ok, messageId, … }
+ *   - reaction:send         { kind }
+ *   - moderation:mute       { targetIdentity, reason? }            ack: { ok }
+ *   - moderation:hide       { messageId, reason? }                 ack: { ok }
+ *   - moderation:kick       { targetIdentity, reason? }            ack: { ok, kicked }
  *
- * Connect lifecycle (verified end-to-end against the requirements list):
- *   1. verifyWsConnection: signature + audience + exp + replay defense.
- *   2. INSERT into core.live_participants (sessionId, identity, connectionId, role).
- *      The (session_id, connection_id) uniq idx prevents double-register.
- *   3. PresenceRegistry.heartbeat → Redis ZADD (no Postgres write).
- *   4. socket.join(`room:<id>`) so broadcasts can target the room.
- *   5. Persist + publish viewer.joined event.
- *   6. Emit `connected` ack to the client.
+ * Outbound events the gateway emits:
+ *   - connected             { sessionId, heartbeatMs }
+ *   - room:snapshot         { v, participants, recentMessages }    (fired once per (re)connect)
+ *   - participant:joined    { identity, role }
+ *   - participant:left      { identity, reason }
+ *   - chat:new              { messageId, identity, body, metadata, createdAt }
+ *   - chat:hidden           { messageId, actor }
+ *   - reaction:burst        { counts }
+ *   - user:muted            { identity, actor, reason? }
  *
- * Disconnect lifecycle:
- *   1. PresenceRegistry.leave (Redis ZREM).
- *   2. UPDATE live_participants SET left_at = now() (idempotent on resend).
- *   3. Persist + publish viewer.left with reason.
- *   4. endSessionIfEmpty: if the room is now empty, close the live_session.
- *
- * Cross-node: Phase 1.5 wires the @socket.io/redis-adapter so multi-node
- * deployments fan out broadcasts via Redis pub/sub without code changes.
- *
- * Rate limit: per-socket ConnectionRateLimiter; applies to chat / reaction /
- * presence kinds.
+ * Cross-node: Socket.IO Redis adapter keeps room:* broadcasts coherent
+ * across replicas.
  */
 import type { Server as HttpServer } from 'node:http';
 import { schema, type DbClient } from '@aurora/db';
@@ -33,8 +31,10 @@ import {
   type VerifiedWsConnection,
 } from '@aurora/realtime-core';
 import {
+  AuroraError,
   buildEvent,
   metrics,
+  serializeError,
   timeRedisOp,
   type EventBus,
   type EventStore,
@@ -45,7 +45,16 @@ import { createAdapter } from '@socket.io/redis-adapter';
 import { and, eq, isNull } from 'drizzle-orm';
 import type { Redis } from 'ioredis';
 import { Server as IOServer, type Namespace, type Socket } from 'socket.io';
+import { persistChatMessage } from './chat-service.js';
+import {
+  hideMessage,
+  kickParticipant,
+  muteParticipant,
+  type ModerationDeps,
+} from './moderation-service.js';
+import { RoomReactionBatcher } from './reaction-batcher.js';
 import { ensureActiveSession, endSessionIfEmpty } from './session-registry.js';
+import { buildRoomSnapshot } from './snapshot.js';
 
 const NAMESPACE = '/realtime';
 const PRESENCE_TTL_S = 30;
@@ -83,6 +92,10 @@ export function mountRealtimeGateway(opts: MountGatewayOptions): RealtimeGateway
   const presence = new PresenceRegistry(opts.redis, { ttlSeconds: PRESENCE_TTL_S });
   const state = new Map<string, SocketState>();
 
+  // roomId → projectId, populated on connect. Never cleaned: small footprint
+  // and lets the reaction batcher resolve project scope after a room empties.
+  const roomProjects = new Map<string, string>();
+
   const io = new IOServer(opts.http, {
     path: '/socket.io',
     serveClient: false,
@@ -90,14 +103,31 @@ export function mountRealtimeGateway(opts: MountGatewayOptions): RealtimeGateway
     maxHttpBufferSize: 64 * 1024,
   });
 
-  // Cross-node fanout via Redis pub/sub. Pub uses the existing client; sub
-  // gets its own connection because ioredis blocks the main client while
-  // SUBSCRIBEd.
   const subRedis = opts.redis.duplicate();
   io.adapter(createAdapter(opts.redis, subRedis));
   log.info('socketio_redis_adapter_enabled');
 
   const ns = io.of(NAMESPACE);
+
+  const reactionBatcher = new RoomReactionBatcher(
+    {
+      db: opts.db,
+      ns,
+      eventBus: opts.eventBus,
+      eventStore: opts.eventStore,
+      logger: log,
+      resolveProjectId: (roomId) => roomProjects.get(roomId),
+    },
+    {},
+  );
+
+  const moderationDeps: ModerationDeps = {
+    db: opts.db,
+    ns,
+    eventBus: opts.eventBus,
+    eventStore: opts.eventStore,
+    resolveProjectId: (roomId) => roomProjects.get(roomId),
+  };
 
   // -- middleware: token verification + replay protection --
   ns.use((socket, next) => {
@@ -132,7 +162,6 @@ export function mountRealtimeGateway(opts: MountGatewayOptions): RealtimeGateway
       });
   });
 
-  // -- connection handler --
   ns.on('connection', (socket: Socket) => {
     const claims = (socket.data as { claims?: VerifiedWsConnection }).claims;
     if (!claims) {
@@ -180,6 +209,7 @@ export function mountRealtimeGateway(opts: MountGatewayOptions): RealtimeGateway
       stopHb();
     }
     await socket.join(`room:${claims.roomId}`);
+    roomProjects.set(claims.roomId, claims.projectId);
 
     const joinedEvent = buildEvent({
       type: 'viewer.joined',
@@ -221,26 +251,54 @@ export function mountRealtimeGateway(opts: MountGatewayOptions): RealtimeGateway
       role: claims.role,
     });
 
-    socket.on('presence:heartbeat', () => {
-      const s = state.get(socket.id);
-      if (!s) return;
-      const r = s.rateLimiter.consume('presence');
-      if (!r.allowed) {
-        metrics.wsRateLimitDropTotal.inc({ kind: 'presence' });
-        if (r.shouldKill) {
-          metrics.wsKilledByLimiterTotal.inc();
-          childLog.warn({ violations: r.violations }, 'rate_limit_kill');
-          socket.disconnect(true);
-        }
-        return;
-      }
-      const stop = timeRedisOp('zadd');
-      void presence
-        .heartbeat(s.roomId, socket.id)
-        .catch((err: Error) => childLog.warn({ err }, 'heartbeat_failed'))
-        .finally(stop);
-    });
+    // Snapshot — sent once per (re)connect so the client can populate state
+    // without replaying history.
+    try {
+      const snapshot = await buildRoomSnapshot(opts.db, session.id, claims.roomId);
+      socket.emit('room:snapshot', snapshot);
+    } catch (err) {
+      childLog.warn({ err }, 'snapshot_build_failed');
+    }
 
+    // ---------- INBOUND HANDLERS ----------
+    socket.on('presence:heartbeat', () => onHeartbeat(socket));
+    socket.on(
+      'chat:send',
+      (
+        payload: { clientMessageId?: string; body?: string; metadata?: Record<string, unknown> },
+        ack?: (resp: unknown) => void,
+      ) => {
+        void onChatSend(socket, payload, ack).catch((err: Error) => {
+          childLog.error({ err }, 'chat_send_failed');
+          if (ack) ack({ ok: false, error: serializeError(err) });
+        });
+      },
+    );
+    socket.on('reaction:send', (payload: { kind?: string }) => onReactionSend(socket, payload));
+    socket.on(
+      'moderation:mute',
+      (payload: { targetIdentity?: string; reason?: string }, ack?: (resp: unknown) => void) => {
+        void onMute(socket, payload, ack).catch((err: Error) => {
+          if (ack) ack({ ok: false, error: serializeError(err) });
+        });
+      },
+    );
+    socket.on(
+      'moderation:hide',
+      (payload: { messageId?: string; reason?: string }, ack?: (resp: unknown) => void) => {
+        void onHide(socket, payload, ack).catch((err: Error) => {
+          if (ack) ack({ ok: false, error: serializeError(err) });
+        });
+      },
+    );
+    socket.on(
+      'moderation:kick',
+      (payload: { targetIdentity?: string; reason?: string }, ack?: (resp: unknown) => void) => {
+        void onKick(socket, payload, ack).catch((err: Error) => {
+          if (ack) ack({ ok: false, error: serializeError(err) });
+        });
+      },
+    );
     socket.on('disconnect', (reason) => {
       void onDisconnect(socket, reason).catch((err: Error) => {
         childLog.error({ err }, 'disconnect_handler_failed');
@@ -248,6 +306,199 @@ export function mountRealtimeGateway(opts: MountGatewayOptions): RealtimeGateway
     });
   }
 
+  // ---------- HEARTBEAT ----------
+  function onHeartbeat(socket: Socket) {
+    const s = state.get(socket.id);
+    if (!s) return;
+    const r = s.rateLimiter.consume('presence');
+    if (!r.allowed) {
+      metrics.wsRateLimitDropTotal.inc({ kind: 'presence' });
+      if (r.shouldKill) {
+        metrics.wsKilledByLimiterTotal.inc();
+        log.warn({ socketId: socket.id, violations: r.violations }, 'rate_limit_kill');
+        socket.disconnect(true);
+      }
+      return;
+    }
+    const stop = timeRedisOp('zadd');
+    void presence
+      .heartbeat(s.roomId, socket.id)
+      .catch((err: Error) => log.warn({ err, socketId: socket.id }, 'heartbeat_failed'))
+      .finally(stop);
+  }
+
+  // ---------- CHAT ----------
+  async function onChatSend(
+    socket: Socket,
+    payload: { clientMessageId?: string; body?: string; metadata?: Record<string, unknown> },
+    ack?: (resp: unknown) => void,
+  ) {
+    const s = state.get(socket.id);
+    if (!s) {
+      ack?.({ ok: false, error: { error: 'no_state' } });
+      return;
+    }
+    const r = s.rateLimiter.consume('chat');
+    if (!r.allowed) {
+      metrics.wsRateLimitDropTotal.inc({ kind: 'chat' });
+      if (r.shouldKill) socket.disconnect(true);
+      ack?.({ ok: false, error: { error: 'rate_limited' } });
+      return;
+    }
+    if (!payload.clientMessageId || !payload.body) {
+      ack?.({ ok: false, error: { error: 'missing_fields' } });
+      return;
+    }
+
+    const result = await persistChatMessage(opts.db, {
+      roomId: s.roomId,
+      sessionId: s.sessionId,
+      identity: s.identity,
+      body: payload.body,
+      metadata: payload.metadata,
+      clientMessageId: payload.clientMessageId,
+    });
+
+    // Only emit an event + broadcast for newly inserted rows. Replays of
+    // the same clientMessageId already hit the broadcast path the first time.
+    if (result.newlyInserted) {
+      const event = buildEvent({
+        type: 'message.sent',
+        version: 1,
+        projectId: s.projectId,
+        roomId: s.roomId,
+        actorId: s.identity,
+        correlationId: `ws-${socket.id}`,
+        payload: {
+          messageId: result.messageId,
+          identity: s.identity,
+          body: result.body,
+          metadata: result.metadata,
+        },
+      });
+      await opts.eventStore.persist(event);
+      await opts.eventBus.publish(event);
+
+      ns.to(`room:${s.roomId}`).emit('chat:new', {
+        messageId: result.messageId,
+        identity: s.identity,
+        body: result.body,
+        metadata: result.metadata,
+        createdAt: result.createdAt,
+      });
+    }
+
+    ack?.({
+      ok: true,
+      clientMessageId: payload.clientMessageId,
+      messageId: result.messageId,
+      status: result.status,
+      createdAt: result.createdAt,
+      duplicate: !result.newlyInserted,
+    });
+  }
+
+  // ---------- REACTIONS ----------
+  function onReactionSend(socket: Socket, payload: { kind?: string }) {
+    const s = state.get(socket.id);
+    if (!s) return;
+    const r = s.rateLimiter.consume('reaction');
+    if (!r.allowed) {
+      metrics.wsRateLimitDropTotal.inc({ kind: 'reaction' });
+      if (r.shouldKill) socket.disconnect(true);
+      return;
+    }
+    if (typeof payload.kind !== 'string' || payload.kind.length === 0 || payload.kind.length > 64) {
+      return;
+    }
+    reactionBatcher.enqueue(s.roomId, { identity: s.identity, kind: payload.kind });
+  }
+
+  // ---------- MODERATION ----------
+  async function onMute(
+    socket: Socket,
+    payload: { targetIdentity?: string; reason?: string },
+    ack?: (resp: unknown) => void,
+  ) {
+    const s = state.get(socket.id);
+    if (!s) return;
+    const r = s.rateLimiter.consume('moderation');
+    if (!r.allowed) {
+      metrics.wsRateLimitDropTotal.inc({ kind: 'moderation' });
+      ack?.({ ok: false, error: { error: 'rate_limited' } });
+      return;
+    }
+    if (!payload.targetIdentity) {
+      ack?.({ ok: false, error: { error: 'missing_target' } });
+      return;
+    }
+    try {
+      await muteParticipant(moderationDeps, {
+        roomId: s.roomId,
+        targetIdentity: payload.targetIdentity,
+        actorIdentity: s.identity,
+        actorRole: s.role,
+        reason: payload.reason,
+        correlationId: `ws-${socket.id}`,
+      });
+      ack?.({ ok: true });
+    } catch (err) {
+      ack?.({ ok: false, error: serializeForwarded(err) });
+    }
+  }
+
+  async function onHide(
+    socket: Socket,
+    payload: { messageId?: string; reason?: string },
+    ack?: (resp: unknown) => void,
+  ) {
+    const s = state.get(socket.id);
+    if (!s) return;
+    if (!payload.messageId) {
+      ack?.({ ok: false, error: { error: 'missing_message' } });
+      return;
+    }
+    try {
+      const hidden = await hideMessage(moderationDeps, {
+        roomId: s.roomId,
+        messageId: payload.messageId,
+        actorIdentity: s.identity,
+        actorRole: s.role,
+        reason: payload.reason,
+        correlationId: `ws-${socket.id}`,
+      });
+      ack?.({ ok: true, hidden });
+    } catch (err) {
+      ack?.({ ok: false, error: serializeForwarded(err) });
+    }
+  }
+
+  async function onKick(
+    socket: Socket,
+    payload: { targetIdentity?: string; reason?: string },
+    ack?: (resp: unknown) => void,
+  ) {
+    const s = state.get(socket.id);
+    if (!s) return;
+    if (!payload.targetIdentity) {
+      ack?.({ ok: false, error: { error: 'missing_target' } });
+      return;
+    }
+    try {
+      const kicked = await kickParticipant(moderationDeps, {
+        roomId: s.roomId,
+        targetIdentity: payload.targetIdentity,
+        actorIdentity: s.identity,
+        actorRole: s.role,
+        reason: payload.reason,
+      });
+      ack?.({ ok: true, kicked });
+    } catch (err) {
+      ack?.({ ok: false, error: serializeForwarded(err) });
+    }
+  }
+
+  // ---------- DISCONNECT ----------
   async function onDisconnect(socket: Socket, reason: string) {
     const s = state.get(socket.id);
     if (!s) return;
@@ -339,6 +590,7 @@ export function mountRealtimeGateway(opts: MountGatewayOptions): RealtimeGateway
     io,
     ns,
     shutdown: async () => {
+      await reactionBatcher.flushAll();
       await io.close();
       subRedis.disconnect();
     },
@@ -351,4 +603,10 @@ function mapDisconnectReason(reason: string): 'left' | 'disconnected' | 'kicked'
   }
   if (reason === 'server side disconnect') return 'kicked';
   return 'disconnected';
+}
+
+/** Forward an error to the client without leaking internals. */
+function serializeForwarded(err: unknown): { error: string; message: string } {
+  if (err instanceof AuroraError) return { error: err.code, message: err.message };
+  return { error: 'internal_error', message: 'internal_error' };
 }

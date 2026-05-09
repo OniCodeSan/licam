@@ -4,21 +4,22 @@ Aurora Realtime is a multi-tenant, event-driven control plane that wraps LiveKit
 
 ## Index
 
-| #   | Doc                                                | Topic                                       |
-| --- | -------------------------------------------------- | ------------------------------------------- |
-| 00  | this file                                          | High-level overview                         |
-| 01  | [event-lifecycle](01-event-lifecycle.md)           | Event envelope, versioning, idempotency     |
-| 02  | [websocket-lifecycle](02-websocket-lifecycle.md)   | Connect, fan-out, throttling, replay        |
-| 03  | [room-state-machine](03-room-state-machine.md)     | Status transitions, concurrency             |
-| 04  | [queue-topology](04-queue-topology.md)             | Streams + BullMQ, DLQ, metrics              |
-| 05  | [presence-lifecycle](05-presence-lifecycle.md)     | Redis-only heartbeats, sweep, multi-device  |
-| 06  | [auth-token-flows](06-auth-token-flows.md)         | session/api/embed JWTs, scopes, replay      |
-| 07  | [docker-topology](07-docker-topology.md)           | Local stack, healthchecks, hot reload       |
-| 08  | [failure-modes](08-failure-modes.md)               | Cross-system failure analysis               |
-| 09  | [room-join-flow](09-room-join-flow.md)             | End-to-end Phase 1 join flow + runbook      |
-| 10  | [edge-cases](10-edge-cases.md)                     | Edge cases discovered during Phase 1        |
-| 11  | [stability-and-chaos](11-stability-and-chaos.md)   | Failure modes, races, observability surface |
-| 12  | [cross-node-readiness](12-cross-node-readiness.md) | Multi-replica checklist + follow-ups        |
+| #   | Doc                                                    | Topic                                        |
+| --- | ------------------------------------------------------ | -------------------------------------------- |
+| 00  | this file                                              | High-level overview                          |
+| 01  | [event-lifecycle](01-event-lifecycle.md)               | Event envelope, versioning, idempotency      |
+| 02  | [websocket-lifecycle](02-websocket-lifecycle.md)       | Connect, fan-out, throttling, replay         |
+| 03  | [room-state-machine](03-room-state-machine.md)         | Status transitions, concurrency              |
+| 04  | [queue-topology](04-queue-topology.md)                 | Streams + BullMQ, DLQ, metrics               |
+| 05  | [presence-lifecycle](05-presence-lifecycle.md)         | Redis-only heartbeats, sweep, multi-device   |
+| 06  | [auth-token-flows](06-auth-token-flows.md)             | session/api/embed JWTs, scopes, replay       |
+| 07  | [docker-topology](07-docker-topology.md)               | Local stack, healthchecks, hot reload        |
+| 08  | [failure-modes](08-failure-modes.md)                   | Cross-system failure analysis                |
+| 09  | [room-join-flow](09-room-join-flow.md)                 | End-to-end Phase 1 join flow + runbook       |
+| 10  | [edge-cases](10-edge-cases.md)                         | Edge cases discovered during Phase 1         |
+| 11  | [stability-and-chaos](11-stability-and-chaos.md)       | Failure modes, races, observability surface  |
+| 12  | [cross-node-readiness](12-cross-node-readiness.md)     | Multi-replica checklist + follow-ups         |
+| 13  | [interactions-and-media](13-interactions-and-media.md) | Chat / reactions / moderation / media bridge |
 
 ## Three planes
 

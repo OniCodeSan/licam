@@ -66,20 +66,67 @@ export interface AuroraEventMap {
   /** A participant left. */
   'participant:left': { identity: string; reason: 'left' | 'disconnected' | 'kicked' };
 
-  /** A chat message arrived. (Gateway emits these starting Phase 3.) */
+  /** A chat message arrived. */
   'chat:new': {
     messageId: string;
     identity: string;
     body: string;
     metadata: Record<string, unknown>;
     createdAt: string;
+    /**
+     * True if this is a local optimistic emission. The same messageId
+     * arrives later from the server; consumers should reconcile.
+     * (Subscribers can ignore optimistic events safely if they don't
+     * want optimistic UI.)
+     */
+    optimistic?: boolean;
+    /** Set on optimistic events; matches the SDK-supplied clientMessageId. */
+    clientMessageId?: string;
   };
 
-  /** A message was hidden by moderation. (Phase 3+.) */
+  /** A message was hidden by moderation. */
   'chat:hidden': { messageId: string; actor: string };
 
-  /** Coalesced reaction burst. (Phase 3+.) */
+  /**
+   * Acknowledgement that an optimistic chat message was confirmed (or
+   * rejected) by the server. Carries the canonical messageId so the UI
+   * can replace the optimistic placeholder.
+   */
+  'chat:ack': {
+    clientMessageId: string;
+    messageId?: string;
+    status: 'confirmed' | 'rejected' | 'duplicate';
+    error?: { error: string; message: string };
+  };
+
+  /** Coalesced reaction burst from the server. */
   'reaction:burst': { counts: Record<string, number> };
+
+  /** Initial / reconnect snapshot of room state. */
+  'room:snapshot': {
+    v: 1;
+    participants: Array<{ identity: string; role: string }>;
+    recentMessages: Array<{
+      messageId: string;
+      identity: string;
+      body: string;
+      metadata: Record<string, unknown>;
+      status: 'visible' | 'hidden' | 'deleted';
+      createdAt: string;
+    }>;
+  };
+
+  /** A participant was muted. */
+  'user:muted': { identity: string; actor: string; reason?: string };
+
+  // ---------- Media events (forwarded from MediaAdapter when wired) ----------
+  'media:connected': { livekitRoom: string };
+  'media:disconnected': { reason: string };
+  'media:reconnecting': Record<string, never>;
+  'media:failed': { reason: string };
+  'track:published': { identity: string; trackSid: string; kind: 'audio' | 'video' | 'data' };
+  'track:unpublished': { identity: string; trackSid: string; kind: 'audio' | 'video' | 'data' };
+  'participant:speaking': { identity: string; speaking: boolean };
 
   /** Surface SDK-internal errors that don't kill the connection. */
   error: { code: string; message: string; cause?: unknown };

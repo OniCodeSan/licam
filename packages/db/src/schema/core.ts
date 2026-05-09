@@ -201,6 +201,11 @@ export const liveParticipants = core.table(
 // ---------- Chat messages ----------
 // `metadata` is the future-proof container: replies, attachments, mentions,
 // moderation flags, rich content. The `body` field stays plain text.
+//
+// `client_message_id` is the SDK-supplied dedup key. It's how we keep
+// retries / reconnect-replays from creating duplicate rows: an INSERT with
+// the same (room_id, client_message_id) hits the unique index and we return
+// the existing row's id.
 export const chatMessages = core.table(
   'chat_messages',
   {
@@ -212,6 +217,7 @@ export const chatMessages = core.table(
       .references(() => rooms.id, { onDelete: 'cascade' }),
     sessionId: uuid('session_id').references(() => liveSessions.id, { onDelete: 'set null' }),
     identity: text('identity').notNull(),
+    clientMessageId: text('client_message_id'),
     body: text('body').notNull(),
     metadata: jsonb('metadata')
       .notNull()
@@ -221,6 +227,9 @@ export const chatMessages = core.table(
   },
   (t) => ({
     roomTimeIdx: index('chat_messages_room_time_idx').on(t.roomId, t.createdAt),
+    clientIdUnique: uniqueIndex('chat_messages_client_id_idx')
+      .on(t.roomId, t.clientMessageId)
+      .where(sql`${t.clientMessageId} IS NOT NULL`),
   }),
 );
 

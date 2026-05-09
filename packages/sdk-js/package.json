@@ -12,6 +12,11 @@
       "types": "./src/index.ts",
       "import": "./src/index.ts",
       "default": "./src/index.ts"
+    },
+    "./media": {
+      "types": "./src/media.ts",
+      "import": "./src/media.ts",
+      "default": "./src/media.ts"
     }
   },
   "publishConfig": {
@@ -26,7 +31,12 @@
         "import": "./dist/index.js",
         "require": "./dist/index.cjs"
       },
-      "./global": "./dist/index.global.js"
+      "./global": "./dist/index.global.js",
+      "./media": {
+        "types": "./dist/media.d.ts",
+        "import": "./dist/media.js",
+        "require": "./dist/media.cjs"
+      }
     }
   },
   "files": [
@@ -43,8 +53,17 @@
   "dependencies": {
     "socket.io-client": "^4.8.1"
   },
+  "peerDependencies": {
+    "livekit-client": ">=2.0.0"
+  },
+  "peerDependenciesMeta": {
+    "livekit-client": {
+      "optional": true
+    }
+  },
   "devDependencies": {
     "@types/node": "^20.16.10",
+    "livekit-client": "^2.7.5",
     "tsup": "^8.3.5",
     "typescript": "^5.6.3"
   }
