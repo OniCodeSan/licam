@@ -1,0 +1,59 @@
+/*
+ * Licam — design tokens.
+ *
+ * Single source of truth for colors, spacing scales beyond Tailwind's
+ * default, and animation timings. Tailwind references these via
+ * `tailwind.config.ts`, so any token change cascades to utilities.
+ *
+ * Palette: dark industrial. No gradients on surfaces, no glassmorphism.
+ * Highlights come from 1px hairlines, never glow.
+ */
+
+:root {
+  /* surfaces */
+  --bg-0: #07080b; /* page */
+  --bg-1: #0d1014; /* surface */
+  --bg-2: #131720; /* elevated card */
+  --bg-3: #1a1f2c; /* hover */
+
+  /* lines */
+  --line: #232936; /* hairline */
+  --line-2: #2c3548; /* strong divider */
+
+  /* foregrounds */
+  --fg: #e7e9ee;
+  --fg-2: #a8aebd; /* secondary */
+  --fg-3: #6f7787; /* tertiary */
+
+  /* status */
+  --ok: #41d28b;
+  --ok-dim: rgba(65, 210, 139, 0.18);
+  --warn: #ffc257;
+  --warn-dim: rgba(255, 194, 87, 0.16);
+  --err: #ff7878;
+  --err-dim: rgba(255, 120, 120, 0.16);
+  --info: #6e9bff;
+  --info-dim: rgba(110, 155, 255, 0.16);
+
+  /* accent — used sparingly */
+  --accent: #b5f5d2;
+
+  /* shadows — almost never used; matte over matte */
+  --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.45);
+
+  /* timings */
+  --t-fast: 120ms;
+  --t-base: 200ms;
+  --t-slow: 320ms;
+
+  color-scheme: dark;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0ms !important;
+    transition-duration: 0ms !important;
+  }
+}

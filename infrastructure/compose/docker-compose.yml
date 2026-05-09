@@ -229,6 +229,18 @@ services:
       - "5180:80"
     networks: [licam]
 
+  # Marketing + docs site at http://localhost:5181/
+  site:
+    image: licam/site:dev
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/site.Dockerfile
+      target: prod
+    container_name: licam-site
+    ports:
+      - "5181:80"
+    networks: [licam]
+
   # Local webhook inspector — http://localhost:4040
   # Captures any POST and renders an SSE-driven UI. From inside this docker
   # network, customer webhooks should target `http://inspector:4040/hook`;

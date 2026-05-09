@@ -1,0 +1,220 @@
+@import './tokens.css';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    background: var(--bg-0);
+    color: var(--fg);
+    font-family:
+      'Inter Tight',
+      'Inter',
+      system-ui,
+      -apple-system,
+      sans-serif;
+    font-size: 15px;
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  /* subtle starfield-style noise on the page background, opt-in */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    background:
+      radial-gradient(ellipse at top, rgba(110, 155, 255, 0.04), transparent 60%),
+      radial-gradient(ellipse at bottom, rgba(65, 210, 139, 0.03), transparent 70%);
+    z-index: -1;
+  }
+
+  ::selection {
+    background: var(--info-dim);
+    color: var(--fg);
+  }
+
+  *:focus-visible {
+    outline: 2px solid var(--info);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+
+  a {
+    color: inherit;
+    text-decoration: none;
+  }
+
+  code,
+  pre {
+    font-family: 'JetBrains Mono', 'IBM Plex Mono', ui-monospace, monospace;
+  }
+}
+
+@layer components {
+  /* Skip link — accessible "skip to content" */
+  .skip-link {
+    position: fixed;
+    top: -100px;
+    left: 16px;
+    z-index: 100;
+    padding: 8px 14px;
+    background: var(--bg-2);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    transition: top var(--t-fast);
+  }
+  .skip-link:focus-visible {
+    top: 16px;
+  }
+
+  /* matte-on-matte hairline card */
+  .surface {
+    background: var(--bg-1);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+  }
+  .surface-2 {
+    background: var(--bg-2);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+  }
+
+  /* horizontal hairline */
+  .hr {
+    height: 1px;
+    background: var(--line);
+    width: 100%;
+  }
+}
+
+@layer utilities {
+  .scrollbar-none {
+    scrollbar-width: none;
+  }
+  .scrollbar-none::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/* Markdown rendering — restrained, runtime-flavored. */
+.prose-licam {
+  color: var(--fg);
+  max-width: 72ch;
+  font-size: 15px;
+  line-height: 1.65;
+}
+.prose-licam h1,
+.prose-licam h2,
+.prose-licam h3,
+.prose-licam h4 {
+  color: var(--fg);
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  margin-top: 2.2em;
+  margin-bottom: 0.6em;
+}
+.prose-licam h1 {
+  font-size: 28px;
+  margin-top: 0;
+}
+.prose-licam h2 {
+  font-size: 22px;
+  padding-top: 1em;
+  border-top: 1px solid var(--line);
+}
+.prose-licam h3 {
+  font-size: 17px;
+}
+.prose-licam p {
+  color: var(--fg-2);
+  margin: 0.8em 0;
+}
+.prose-licam strong {
+  color: var(--fg);
+  font-weight: 600;
+}
+.prose-licam a {
+  color: var(--info);
+  text-decoration: underline;
+  text-decoration-color: var(--info-dim);
+  text-underline-offset: 3px;
+}
+.prose-licam a:hover {
+  text-decoration-color: var(--info);
+}
+.prose-licam code {
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0.1em 0.35em;
+  font-size: 13px;
+  color: var(--fg);
+}
+.prose-licam pre {
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 14px 16px;
+  overflow-x: auto;
+  margin: 1em 0;
+  font-size: 13px;
+  color: var(--fg);
+}
+.prose-licam pre code {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: inherit;
+}
+.prose-licam ul,
+.prose-licam ol {
+  color: var(--fg-2);
+  padding-left: 1.4em;
+  margin: 0.8em 0;
+}
+.prose-licam li {
+  margin: 0.3em 0;
+}
+.prose-licam table {
+  width: 100%;
+  margin: 1em 0;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.prose-licam th,
+.prose-licam td {
+  border-bottom: 1px solid var(--line);
+  padding: 8px 12px;
+  text-align: left;
+  vertical-align: top;
+}
+.prose-licam th {
+  color: var(--fg-3);
+  font-weight: 500;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.prose-licam td {
+  color: var(--fg-2);
+}
+.prose-licam hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 2em 0;
+}
+.prose-licam blockquote {
+  border-left: 2px solid var(--line-2);
+  padding-left: 1em;
+  color: var(--fg-2);
+  font-style: italic;
+}

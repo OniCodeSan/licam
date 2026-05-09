@@ -81,6 +81,8 @@ export default tseslint.config(
       '**/vitest.config.ts',
       '**/drizzle.config.ts',
       '**/tsup.config.ts',
+      '**/tailwind.config.ts',
+      '**/postcss.config.js',
       'scripts/**',
       'docs/examples/node-mint-token.ts',
     ],
@@ -89,7 +91,7 @@ export default tseslint.config(
 
   // Frontend apps — relax some Node-flavoured rules.
   {
-    files: ['apps/dashboard/**', 'apps/viewer/**', 'apps/embed/**'],
+    files: ['apps/dashboard/**', 'apps/viewer/**', 'apps/embed/**', 'apps/site/**'],
     rules: {
       '@typescript-eslint/no-misused-promises': 'off',
     },
