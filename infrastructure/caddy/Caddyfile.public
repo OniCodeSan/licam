@@ -1,0 +1,75 @@
+# Caddyfile.public — multi-host config for the licam.io public demo.
+#
+# Hostnames must point at this Caddy:
+#   licam.io          → marketing site
+#   demo.licam.io     → dashboard (auto-logged into the demo workspace)
+#   docs.licam.io     → docs viewer (the marketing site's /docs route)
+#   status.licam.io   → /system/status JSON + a tiny HTML page
+#   api.licam.io      → control plane + Socket.IO
+#
+# Each block leverages Caddy's built-in Let's Encrypt issuance. No
+# manual cert wiring; just point DNS and Caddy figures it out.
+
+{
+	email {$ACME_EMAIL:ops@licam.io}
+}
+
+# Marketing site — root domain
+licam.io, www.licam.io {
+	encode zstd gzip
+	reverse_proxy site:80
+}
+
+# Dashboard
+demo.licam.io {
+	encode zstd gzip
+	reverse_proxy dashboard:80
+}
+
+# Docs (served by the marketing site under /docs hash route — we redirect
+# the bare domain to /#/docs so the URL is shareable)
+docs.licam.io {
+	redir / /#/docs permanent
+	encode zstd gzip
+	reverse_proxy site:80
+}
+
+# Status — JSON and a small HTML page, no auth
+status.licam.io {
+	@status path /system/status* /healthz /readyz
+	encode zstd gzip
+	reverse_proxy @status api:3000
+	handle {
+		respond "Licam status. Endpoints: /system/status, /healthz, /readyz" 200
+	}
+}
+
+# API — control plane + WebSocket
+api.licam.io {
+	encode zstd gzip
+	@websocket {
+		header Connection *Upgrade*
+		header Upgrade websocket
+	}
+	reverse_proxy api:3000 {
+		header_up Host {host}
+		header_up X-Real-IP {remote_host}
+		header_up X-Forwarded-Proto {scheme}
+	}
+}
+
+# Reference apps + webhook inspector — only exposed for the demo box.
+# Strip these when running a customer-facing deployment.
+examples.licam.io {
+	encode zstd gzip
+	reverse_proxy examples:80
+}
+inspector.licam.io {
+	# Public inspector with no auth would be a free spam endpoint;
+	# basic-auth gates it. The credential is not a secret of importance
+	# (the inspector doesn't read sensitive data), but it stops drive-by abuse.
+	basic_auth {
+		ops {$INSPECTOR_BASIC_AUTH_HASH}
+	}
+	reverse_proxy inspector:4040
+}

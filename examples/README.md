@@ -2,12 +2,13 @@
 
 Production-shaped, dependency-free demos that show how Aurora fits into real customer products. Each one runs as a static HTML file you can open with any local web server.
 
-| Folder                                       | Use case                                           |
-| -------------------------------------------- | -------------------------------------------------- |
-| [`webinar/`](webinar/)                       | Embedded webinar with registration gate            |
-| [`lms-classroom/`](lms-classroom/)           | Live classroom with raise-hand + teacher controls  |
-| [`support-widget/`](support-widget/)         | Bottom-right support launcher with chat-only embed |
-| [`creator-livestream/`](creator-livestream/) | Branded creator page hosting a live stream + chat  |
+| Folder                                       | Use case                                            |
+| -------------------------------------------- | --------------------------------------------------- |
+| [`webinar/`](webinar/)                       | Embedded webinar with registration gate             |
+| [`lms-classroom/`](lms-classroom/)           | Live classroom with raise-hand + teacher controls   |
+| [`support-widget/`](support-widget/)         | Bottom-right support launcher with chat-only embed  |
+| [`creator-livestream/`](creator-livestream/) | Branded creator page hosting a live stream + chat   |
+| [`team-room/`](team-room/)                   | Operational team room — reconnect timeline + health |
 
 The companion examples in [`docs/examples/`](../docs/examples/) cover smaller surface area (vanilla embed wiring, Node token mint, React quickstart). Use those when you need the protocol-level detail; use these to feel the product.
 

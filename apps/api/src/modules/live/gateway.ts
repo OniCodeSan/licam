@@ -241,6 +241,8 @@ export function mountRealtimeGateway(opts: MountGatewayOptions): RealtimeGateway
     metrics.wsConnectTotal.inc({ result: 'ok', reason: 'ok' });
     metrics.wsConnectionsActive.inc();
     metrics.roomParticipants.inc({ roomId: claims.roomId });
+    // Cross-process counter the api's /system/runtime + dashboard read.
+    void opts.redis.incr('aurora:ws:active').catch(() => {});
 
     socket.emit('connected', {
       sessionId: session.id,
@@ -553,6 +555,16 @@ export function mountRealtimeGateway(opts: MountGatewayOptions): RealtimeGateway
     metrics.wsDisconnectTotal.inc({ reason: wsReason });
     metrics.wsConnectionsActive.dec();
     metrics.roomParticipants.dec({ roomId: s.roomId });
+    // Decrement the cross-process active counter; bump the rolling 60s
+    // reconnect counter for "disconnected"-class drops (fluky network).
+    void Promise.allSettled([
+      opts.redis.decr('aurora:ws:active'),
+      wsReason === 'disconnected'
+        ? opts.redis
+            .incr('aurora:ws:reconnects:60s')
+            .then(() => opts.redis.expire('aurora:ws:reconnects:60s', 60))
+        : Promise.resolve(),
+    ]);
 
     socket.to(`room:${s.roomId}`).emit('participant:left', {
       identity: s.identity,

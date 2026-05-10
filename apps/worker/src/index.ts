@@ -136,16 +136,60 @@ void preflight().catch((err) => {
   process.exit(1);
 });
 
+/**
+ * Worker heartbeat — two keys:
+ *   aurora:worker:heartbeat       unix ms (legacy; the api still reads it)
+ *   aurora:worker:heartbeat:json  rich payload with per-queue depth, drain
+ *                                  p50, last error, queue assignment.
+ *
+ * Both are written together so a stale `:json` key is impossible — if
+ * one is fresh, the other is too.
+ */
+let lastWorkerError: { ts: number; message: string } | null = null;
+process.on('unhandledRejection', (reason) => {
+  lastWorkerError = { ts: Date.now(), message: String(reason).slice(0, 240) };
+  log.error({ reason }, 'unhandledRejection');
+});
+
+async function writeHeartbeat(): Promise<void> {
+  const now = Date.now();
+  const payload: Record<string, unknown> = {
+    ts: now,
+    queues: queues.map((name) => ({ name })),
+    lastError: lastWorkerError ?? undefined,
+  };
+  // Webhook queue has BullMQ depth + DLQ count we can sample cheaply.
+  if (webhookQueue) {
+    try {
+      const [waiting, active, failed, delayed] = await Promise.all([
+        webhookQueue.getWaitingCount(),
+        webhookQueue.getActiveCount(),
+        webhookQueue.getFailedCount(),
+        webhookQueue.getDelayedCount(),
+      ]);
+      const queueArr = payload.queues as Array<Record<string, unknown>>;
+      const wq = queueArr.find((q) => q.name === 'webhooks');
+      if (wq) {
+        wq.depth = waiting + delayed;
+        wq.active = active;
+        wq.failed = failed;
+      }
+    } catch {
+      /* best-effort */
+    }
+  }
+  await Promise.allSettled([
+    redis.set('aurora:worker:heartbeat', String(now), 'EX', 120),
+    redis.set('aurora:worker:heartbeat:json', JSON.stringify(payload), 'EX', 120),
+  ]);
+}
+
 const heartbeat = setInterval(() => {
   log.debug({ snapshot: queueMetrics.snapshot() }, 'heartbeat');
-  // Stamp a Redis key so the api's /system/status can verify the worker
-  // is alive (no extra ports / IPC needed).
-  redis
-    .set('aurora:worker:heartbeat', String(Date.now()), 'EX', 120)
-    .catch((err) => log.warn({ err }, 'heartbeat key set failed'));
+  void writeHeartbeat().catch((err) => log.warn({ err }, 'heartbeat write failed'));
 }, 30_000);
 // Stamp once immediately so /system/status doesn't have to wait 30s.
-redis.set('aurora:worker:heartbeat', String(Date.now()), 'EX', 120).catch(() => {});
+void writeHeartbeat().catch(() => {});
 
 async function shutdown(signal: string) {
   log.info({ signal }, 'shutting down');

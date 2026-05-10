@@ -1,0 +1,74 @@
+# Public-demo overlay for licam.io.
+#
+# Built on top of docker-compose.yml. Overrides:
+#   - Caddy uses Caddyfile.public (multi-host with auto-HTTPS)
+#   - Bootstrap reseeds the demo workspace every 12h so visitors always
+#     see a clean room
+#   - Inspector basic-auth on for licam.io (set via INSPECTOR_BASIC_AUTH_HASH)
+#   - Postgres + Redis + MinIO not exposed publicly (only the docker network)
+#
+# Bring up:
+#   docker compose --project-directory . \
+#     -f infrastructure/compose/docker-compose.yml \
+#     -f infrastructure/compose/docker-compose.public.yml \
+#     up -d
+
+name: licam
+
+services:
+  # Don't expose infra services on the public host — they live on the
+  # internal docker network only.
+  postgres:
+    ports: !reset []
+  redis:
+    ports: !reset []
+  minio:
+    ports: !reset []
+
+  # Bootstrap reseeds the demo workspace periodically. The api watches
+  # for the new .demo.json (unchanged path; same handoff file) and surfaces
+  # the new credentials via /v1/first-run.
+  bootstrap:
+    environment:
+      AURORA_DEMO_RESET_INTERVAL_HOURS: ${AURORA_DEMO_RESET_INTERVAL_HOURS:-12}
+      # Skip seed in production-style deploys; flip to false for the public demo.
+      AURORA_SKIP_SEED: ${AURORA_SKIP_SEED:-false}
+    restart: unless-stopped
+
+  # Caddy: production multi-host config + auto-HTTPS via Let's Encrypt.
+  caddy:
+    volumes: !override
+      - ../caddy/Caddyfile.public:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    environment:
+      ACME_EMAIL: ${ACME_EMAIL:-ops@licam.io}
+      INSPECTOR_BASIC_AUTH_HASH: ${INSPECTOR_BASIC_AUTH_HASH:-}
+    ports:
+      - "80:80"
+      - "443:443"
+
+  # Backups: nightly pg_dump → MinIO.
+  backup:
+    image: licam/backup:dev
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/backup.Dockerfile
+    container_name: licam-backup
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
+      S3_ENDPOINT: ${S3_ENDPOINT}
+      S3_REGION: ${S3_REGION}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
+      BACKUP_BUCKET: ${BACKUP_BUCKET:-aurora-backups}
+      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-7}
+      # Cron expression — default daily at 03:17 UTC to dodge round-hour load.
+      BACKUP_CRON: ${BACKUP_CRON:-17 3 * * *}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    networks: [licam]

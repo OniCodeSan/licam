@@ -34,3 +34,11 @@ drizzle/.snapshot.json
 # TypeScript incremental build info
 *.tsbuildinfo
 **/*.tsbuildinfo
+
+# Chaos harness reports — keep the latest in the repo manually if useful.
+apps/loadtest-chaos/reports/*
+!apps/loadtest-chaos/reports/.gitkeep
+
+# Support bundles never get committed.
+licam-support-*.zip
+licam-support-*/

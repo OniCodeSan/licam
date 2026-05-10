@@ -3,10 +3,10 @@
  *
  * Routing logic:
  *   - if no session token AND first-run state exists  → /onboarding
- *   - if no session token AND no first-run state      → /onboarding (will 404 then bounce)
  *   - else                                            → resolved route or /home
  *
- * Hash-based router; no react-router dep.
+ * Hash-based router; no react-router dep. Inspector pages live under
+ * /inspector/* and bypass the placeholder.
  */
 import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -15,6 +15,11 @@ import { Shell } from './components/Shell';
 import { navigate, useRoute } from './lib/router';
 import { Home } from './pages/Home';
 import { Onboarding } from './pages/Onboarding';
+import { PresenceInspector } from './pages/inspector/Presence';
+import { QueuesInspector } from './pages/inspector/Queues';
+import { ReplayInspector } from './pages/inspector/Replay';
+import { RuntimeInspector } from './pages/inspector/Runtime';
+import { WorkersInspector } from './pages/inspector/Workers';
 
 function App(): JSX.Element {
   const route = useRoute();
@@ -28,8 +33,17 @@ function App(): JSX.Element {
 
   if (route === '/onboarding') return <Onboarding />;
 
-  // All other routes live inside the Shell.
-  return <Shell>{route === '/home' ? <Home /> : <Placeholder route={route} />}</Shell>;
+  return <Shell>{renderPage(route)}</Shell>;
+}
+
+function renderPage(route: string): JSX.Element {
+  if (route === '/home') return <Home />;
+  if (route === '/inspector/runtime') return <RuntimeInspector />;
+  if (route === '/inspector/queues') return <QueuesInspector />;
+  if (route === '/inspector/replay') return <ReplayInspector />;
+  if (route === '/inspector/workers') return <WorkersInspector />;
+  if (route === '/inspector/presence') return <PresenceInspector />;
+  return <Placeholder route={route} />;
 }
 
 function Placeholder({ route }: { route: string }): JSX.Element {

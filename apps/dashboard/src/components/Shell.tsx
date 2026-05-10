@@ -8,10 +8,11 @@ import { HealthBeacon } from './HealthBeacon';
 
 const NAV: { route: string; label: string }[] = [
   { route: '/home', label: 'Home' },
-  { route: '/rooms', label: 'Rooms' },
-  { route: '/keys', label: 'API keys' },
-  { route: '/webhooks', label: 'Webhooks' },
-  { route: '/settings', label: 'Settings' },
+  { route: '/inspector/runtime', label: 'Runtime' },
+  { route: '/inspector/queues', label: 'Queues' },
+  { route: '/inspector/workers', label: 'Workers' },
+  { route: '/inspector/replay', label: 'Replay' },
+  { route: '/inspector/presence', label: 'Presence' },
 ];
 
 export function Shell({ children }: { children: ReactNode }): JSX.Element {

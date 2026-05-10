@@ -39,6 +39,13 @@ export interface ReaperOptions {
   participantStaleSeconds: number;
   /** Recording rows in queued/processing older than this get marked failed. */
   recordingStaleSeconds: number;
+  /**
+   * Webhook deliveries with status='pending' whose `next_attempt_at` is
+   * older than this get re-flagged so the next fanout/retry pass picks
+   * them up. Covers the case where a worker died between BullMQ queue
+   * pop and webhook_deliveries.update.
+   */
+  stuckDeliverySeconds: number;
   /** Optional cap on rows touched per pass. Prevents long DB transactions. */
   maxBatch: number;
 }
@@ -47,6 +54,7 @@ export const DEFAULT_REAPER_OPTIONS: ReaperOptions = {
   presenceTtlSeconds: 60,
   participantStaleSeconds: 90,
   recordingStaleSeconds: 2 * 60 * 60, // 2 hours
+  stuckDeliverySeconds: 5 * 60, // 5 minutes overdue → re-enqueue
   maxBatch: 500,
 };
 
@@ -55,6 +63,8 @@ export interface ReaperRunResult {
   orphansClosed: number;
   sessionsEnded: number;
   recordingsFailed: number;
+  /** Stuck deliveries the reaper bumped back to "now" so they retry promptly. */
+  stuckDeliveriesReset: number;
 }
 
 export interface ReaperDeps {
@@ -76,6 +86,7 @@ export async function runReaperOnce(
 ): Promise<ReaperRunResult> {
   const log = deps.logger.child({ component: 'reaper' });
   const result: ReaperRunResult = {
+    stuckDeliveriesReset: 0,
     staleConnections: 0,
     orphansClosed: 0,
     sessionsEnded: 0,
@@ -285,6 +296,27 @@ export async function runReaperOnce(
     if (newly) await deps.eventBus.publish(event);
     result.recordingsFailed += 1;
     log.info({ recordingId: r.id, eventId }, 'reaper.recording_failed');
+  }
+
+  // ---- 5. Stuck webhook deliveries ----
+  // Pending deliveries whose `next_attempt_at` is overdue by N minutes get
+  // bumped to `now()` so the next worker pass picks them up. Covers the
+  // case where a worker died between BullMQ pop and webhook_deliveries.update.
+  const stuckCutoff = new Date(Date.now() - opts.stuckDeliverySeconds * 1000);
+  const bumped = await deps.db.execute<{ id: string }>(sql`
+    update core.webhook_deliveries
+       set next_attempt_at = now(),
+           updated_at      = now()
+     where status = 'pending'
+       and next_attempt_at is not null
+       and next_attempt_at < ${stuckCutoff.toISOString()}
+    returning id
+  `);
+  // drizzle-orm/postgres-js returns rows as a regular array of records.
+  const bumpedRows = bumped as unknown as Array<{ id: string }>;
+  result.stuckDeliveriesReset = bumpedRows.length;
+  if (result.stuckDeliveriesReset > 0) {
+    log.warn({ count: result.stuckDeliveriesReset }, 'reaper.stuck_deliveries_reset');
   }
 
   return result;

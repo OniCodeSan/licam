@@ -17,13 +17,15 @@ COMPOSE_PROD := docker compose --project-directory . \
 	-f infrastructure/compose/docker-compose.yml \
 	-f infrastructure/compose/docker-compose.prod.yml
 
-.PHONY: help dev up down logs ps build rebuild exec sh psql redis-cli migrate db-generate db-studio clean nuke prod-bootstrap prod-up prod-down prod-logs prod-build demo demo-activity demo-stop dev-up dev-down install doctor reset preset
+.PHONY: help dev up down logs ps build rebuild exec sh psql redis-cli migrate db-generate db-studio clean nuke prod-bootstrap prod-up prod-down prod-logs prod-build demo demo-activity demo-stop dev-up dev-down install doctor support-bundle reset preset chaos verify-phase8
 
 help:
 	@echo "Aurora Realtime — make targets"
 	@echo "  --- plug & play ---"
 	@echo "  make install           one-shot setup: env + build + up + first-run report"
 	@echo "  make doctor            healthcheck the running stack + remediations"
+	@echo "  make support-bundle    capture state for triage (zip)"
+	@echo "  make chaos             run a chaos scenario (ARGS=\"--scenario=…\")"
 	@echo "  make reset             stop + drop volumes + .demo.json (full clean slate)"
 	@echo "  make preset NAME=dev   swap .env to a preset (dev|staging|production)"
 	@echo "  --- regular ops ---"
@@ -62,11 +64,10 @@ install:
 	@./scripts/install/curl-installer.sh
 
 doctor:
-	@echo "=== licam stack ==="
-	@$(COMPOSE) ps 2>/dev/null || true
-	@echo
-	@echo "=== /system/status ==="
-	@curl -fsS http://localhost:3000/system/status 2>/dev/null | head -200 || echo "api unreachable"
+	@./scripts/doctor.sh
+
+support-bundle:
+	@./scripts/support-bundle.sh
 
 reset:
 	$(COMPOSE) down -v
@@ -169,6 +170,24 @@ demo-activity:
 demo-stop:
 	$(COMPOSE) --profile demo stop activity || true
 	$(COMPOSE) --profile demo rm -f activity || true
+
+# Run a chaos scenario. Default: reconnect-storm. Pass ARGS="--scenario=all"
+# to run every scenario sequentially.
+chaos:
+	pnpm --filter @licam/loadtest-chaos dev -- $(ARGS)
+
+# Aggregate Phase 8 readiness check — verify + the chaos scenarios that
+# don't require docker manipulation in CI. Skip redis-restart + worker-kill
+# unless you opt in (those need privileged docker access).
+verify-phase8:
+	@echo "=== verify (format + lint + typecheck + tests) ==="
+	pnpm verify
+	@echo "=== chaos: reconnect-storm ==="
+	$(MAKE) chaos ARGS="--scenario=reconnect-storm"
+	@echo "=== chaos: ws-flap ==="
+	$(MAKE) chaos ARGS="--scenario=ws-flap"
+	@echo "=== doctor ==="
+	$(MAKE) doctor
 
 prod-bootstrap:
 	./scripts/install/bootstrap.sh

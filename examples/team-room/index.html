@@ -1,0 +1,420 @@
+<!doctype html>
+<!--
+  Licam reference app: Internal team room.
+
+  This is the reference application we'd dogfood ourselves during a
+  deploy. It's the operations-flavored counterpart to the customer-
+  facing examples — every feature is in service of "is this thing
+  actually behaving."
+
+  Features:
+    - reconnect timeline (when did each member drop / rejoin)
+    - room health panel (mirror of /system/status, scoped to this room)
+    - webhook inspector link (opens localhost:4040 in new tab)
+    - identity row with last heartbeat age
+    - one-click "stress this room" button (calls activity sim API)
+
+  Token minting in production: an internal SSO mints embed tokens for
+  team identities. Locally: pass URL params from `pnpm seed:demo`.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Team Room — operational</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        --bg: #0a0c10;
+        --panel: #131720;
+        --line: #232936;
+        --fg: #e7e9ee;
+        --muted: #8a93a3;
+        --ok: #41d28b;
+        --warn: #ffc257;
+        --err: #ff7878;
+        --info: #6e9bff;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--fg);
+        font:
+          14px/1.5 ui-sans-serif,
+          system-ui,
+          -apple-system,
+          'Segoe UI',
+          Roboto,
+          sans-serif;
+      }
+      .topbar {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        padding: 12px 24px;
+        background: var(--panel);
+        border-bottom: 1px solid var(--line);
+      }
+      .brand {
+        font-weight: 700;
+        letter-spacing: 0.06em;
+      }
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 10px;
+        border-radius: 999px;
+        border: 1px solid var(--line);
+        font-family: ui-monospace, Menlo, monospace;
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--muted);
+      }
+      .dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+      }
+      .dot.ok {
+        background: var(--ok);
+      }
+      .dot.warn {
+        background: var(--warn);
+      }
+      .dot.err {
+        background: var(--err);
+      }
+      main {
+        max-width: 1400px;
+        margin: 0 auto;
+        padding: 20px 24px;
+        display: grid;
+        grid-template-columns: minmax(0, 2fr) 360px;
+        gap: 20px;
+      }
+      @media (max-width: 1024px) {
+        main {
+          grid-template-columns: 1fr;
+        }
+      }
+
+      .stage {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        overflow: hidden;
+      }
+      .frame {
+        aspect-ratio: 16 / 9;
+        background: #000;
+        position: relative;
+      }
+      .frame iframe {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        border: 0;
+      }
+      .frame .placeholder {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-direction: column;
+        gap: 12px;
+        color: var(--muted);
+      }
+      .actions {
+        display: flex;
+        gap: 8px;
+        padding: 12px 16px;
+        border-top: 1px solid var(--line);
+      }
+      button {
+        font: inherit;
+        padding: 7px 12px;
+        border-radius: 8px;
+        background: var(--panel);
+        color: var(--fg);
+        border: 1px solid var(--line);
+        cursor: pointer;
+      }
+      button.primary {
+        background: var(--ok);
+        color: #000;
+        border-color: transparent;
+        font-weight: 600;
+      }
+      button:hover:not(.primary) {
+        background: #1a1f2c;
+      }
+
+      .side {
+        display: grid;
+        gap: 14px;
+      }
+      .card {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 14px 16px;
+      }
+      .card h3 {
+        margin: 0 0 10px;
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--muted);
+        font-family: ui-monospace, Menlo, monospace;
+      }
+      .row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 5px 0;
+        border-top: 1px solid var(--line);
+        font-family: ui-monospace, Menlo, monospace;
+        font-size: 12px;
+      }
+      .row:first-of-type {
+        border-top: 0;
+      }
+      .row .key {
+        color: var(--muted);
+      }
+      .row .val {
+        color: var(--fg);
+      }
+      .row .val.warn {
+        color: var(--warn);
+      }
+      .row .val.err {
+        color: var(--err);
+      }
+
+      ul.timeline {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        max-height: 240px;
+        overflow-y: auto;
+      }
+      ul.timeline li {
+        display: flex;
+        gap: 8px;
+        align-items: baseline;
+        padding: 5px 0;
+        border-top: 1px solid var(--line);
+        font-family: ui-monospace, Menlo, monospace;
+        font-size: 12px;
+      }
+      ul.timeline li:first-child {
+        border-top: 0;
+      }
+      ul.timeline .ts {
+        color: var(--muted);
+      }
+      ul.timeline .who {
+        color: var(--info);
+      }
+      ul.timeline .reason {
+        color: var(--muted);
+      }
+    </style>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">LICAM ▸ TEAM ROOM</div>
+      <span class="pill" id="room-pill">Room —</span>
+      <span class="pill" id="health-pill" style="margin-left: auto">
+        <span class="dot" id="health-dot"></span>
+        <span id="health-text">connecting…</span>
+      </span>
+    </header>
+
+    <main>
+      <section class="stage">
+        <div class="frame">
+          <iframe id="aurora" allow="autoplay; clipboard-read" hidden></iframe>
+          <div id="placeholder" class="placeholder">
+            <div>Pass <code>?roomId=…&embedToken=…</code> from <code>pnpm seed:demo</code>.</div>
+            <button class="primary" id="join">Join</button>
+          </div>
+        </div>
+        <div class="actions">
+          <button id="stress">Stress this room (10 fake viewers · 60s)</button>
+          <button id="open-inspector">Open webhook inspector ↗</button>
+          <button id="open-status">/system/status JSON ↗</button>
+        </div>
+      </section>
+
+      <aside class="side">
+        <div class="card" id="room-health">
+          <h3>ROOM HEALTH</h3>
+          <div class="row">
+            <span class="key">connection</span><span class="val" id="rh-conn">—</span>
+          </div>
+          <div class="row">
+            <span class="key">presence</span><span class="val" id="rh-presence">—</span>
+          </div>
+          <div class="row">
+            <span class="key">last event</span><span class="val" id="rh-event">—</span>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>SUBSYSTEMS</h3>
+          <div class="row">
+            <span class="key">postgres</span><span class="val" id="ss-postgres">—</span>
+          </div>
+          <div class="row">
+            <span class="key">redis</span><span class="val" id="ss-redis">—</span>
+          </div>
+          <div class="row">
+            <span class="key">workers</span><span class="val" id="ss-worker">—</span>
+          </div>
+          <div class="row">
+            <span class="key">events</span><span class="val" id="ss-events">—</span>
+          </div>
+          <div class="row">
+            <span class="key">webhooks</span><span class="val" id="ss-webhooks">—</span>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>RECONNECT TIMELINE</h3>
+          <ul class="timeline" id="timeline">
+            <li><span class="ts">—</span><span class="reason">no events yet</span></li>
+          </ul>
+        </div>
+      </aside>
+    </main>
+
+    <script>
+      const u = new URLSearchParams(location.search);
+      const apiBase = u.get('apiBase') ?? 'http://localhost:3000';
+      const embedOrigin = u.get('embedOrigin') ?? 'http://localhost:5175';
+      const roomId = u.get('roomId');
+      const embedToken = u.get('embedToken');
+      const expiresAtMs = Number(u.get('expiresAtMs')) || Date.now() + 5 * 60 * 1000;
+
+      document.getElementById('room-pill').textContent = roomId
+        ? `Room ${roomId.slice(0, 8)}…`
+        : 'No room';
+
+      const iframe = document.getElementById('aurora');
+      const placeholder = document.getElementById('placeholder');
+
+      function join() {
+        if (!roomId || !embedToken) {
+          alert('Missing roomId/embedToken. Run `pnpm seed:demo` and append the params.');
+          return;
+        }
+        iframe.hidden = false;
+        placeholder.style.display = 'none';
+        iframe.src = embedOrigin + '/';
+        iframe.addEventListener(
+          'load',
+          () => {
+            iframe.contentWindow.postMessage(
+              {
+                v: 1,
+                type: 'aurora:configure',
+                payload: { apiBase, roomId, embedToken, expiresAtMs },
+              },
+              embedOrigin,
+            );
+          },
+          { once: true },
+        );
+      }
+      document.getElementById('join').onclick = join;
+
+      // Reconnect timeline + room health from embed events.
+      const timeline = document.getElementById('timeline');
+      const setHealth = (state) => {
+        const dot = document.getElementById('health-dot');
+        const text = document.getElementById('health-text');
+        text.textContent = state ?? '—';
+        dot.className =
+          'dot ' + (state === 'connected' ? 'ok' : state === 'reconnecting' ? 'warn' : 'err');
+        document.getElementById('rh-conn').textContent = state ?? '—';
+      };
+      const addTimeline = (who, reason) => {
+        const ts = new Date().toISOString().slice(11, 19);
+        const li = document.createElement('li');
+        li.innerHTML =
+          '<span class="ts"></span><span class="who"></span><span class="reason"></span>';
+        li.querySelector('.ts').textContent = ts;
+        li.querySelector('.who').textContent = who ?? '';
+        li.querySelector('.reason').textContent = reason;
+        timeline.insertBefore(li, timeline.firstChild);
+        if (timeline.children.length > 30) timeline.removeChild(timeline.lastChild);
+        document.getElementById('rh-event').textContent = ts;
+      };
+
+      let participants = 0;
+      window.addEventListener('message', (event) => {
+        if (event.origin !== embedOrigin) return;
+        const m = event.data;
+        if (!m?.type?.startsWith?.('aurora:')) return;
+        if (m.type === 'aurora:state') setHealth(m.payload?.state);
+        if (m.type === 'aurora:event') {
+          const e = m.payload?.event;
+          const d = m.payload?.data;
+          if (e === 'participant:joined') {
+            participants++;
+            document.getElementById('rh-presence').textContent = participants + ' connected';
+            addTimeline(d?.identity, 'joined');
+          } else if (e === 'participant:left') {
+            participants = Math.max(0, participants - 1);
+            document.getElementById('rh-presence').textContent = participants + ' connected';
+            addTimeline(d?.identity, d?.reason ?? 'left');
+          }
+        }
+      });
+
+      // Subsystem poll — same /system/status the dashboard uses.
+      async function pollStatus() {
+        try {
+          const r = await fetch(apiBase + '/system/status');
+          const j = await r.json();
+          for (const k of ['postgres', 'redis', 'worker', 'events', 'webhooks']) {
+            const el = document.getElementById('ss-' + k);
+            if (!el) continue;
+            const c = j.checks?.[k];
+            const status = c?.status ?? 'unknown';
+            const lat = c?.latencyMs;
+            el.textContent = status + (lat != null ? ` · ${lat}ms` : '');
+            el.className =
+              'val' + (status === 'ok' ? '' : status === 'degraded' ? ' warn' : ' err');
+          }
+        } catch {
+          /* api unreachable; leave previous values */
+        }
+      }
+      pollStatus();
+      setInterval(pollStatus, 5000);
+
+      // Quick links.
+      document.getElementById('open-inspector').onclick = () =>
+        window.open('http://localhost:4040', '_blank');
+      document.getElementById('open-status').onclick = () =>
+        window.open(apiBase + '/system/status', '_blank');
+
+      // Stress button — just shells out to the same activity sim docker invocation.
+      document.getElementById('stress').onclick = () => {
+        const cmd = 'make demo-activity ARGS="--viewers=10 --duration=60"';
+        navigator.clipboard?.writeText(cmd);
+        alert('Run this in your terminal (copied):\n\n' + cmd);
+      };
+    </script>
+  </body>
+</html>
