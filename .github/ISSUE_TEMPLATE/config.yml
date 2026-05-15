@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation
+    url: https://github.com/OniCodeSan/licam/tree/develop/docs
+    about: Architecture, deployment, troubleshooting docs live in `docs/`.
+  - name: Troubleshooting
+    url: https://github.com/OniCodeSan/licam/blob/develop/docs/portal/troubleshooting.md
+    about: Common errors with copy-pasteable fixes.
+  - name: Security
+    url: https://github.com/OniCodeSan/licam/security/policy
+    about: For security issues, follow the disclosure policy — DO NOT open a public issue.
